@@ -3,14 +3,16 @@
 An end-to-end data project on professional tennis matches: load the data into
 PostgreSQL, analyse it and predict match winners.
 
-**Status:** early development. Database setup, raw data download, and 2000–2026 validation are complete.
+**Status:** early development. Database setup, raw data download, 2000–2026 validation, PostgreSQL schema, and the idempotent cleaning/loading pipeline are complete.
 
 ## Requirements
 
 - Docker with Docker Compose
 - Python 3.12
 
-## Run it
+## Quickstart
+
+### 1. Start PostgreSQL
 
 ```bash
 git clone https://github.com/NikosPoly/Tennis-Analytics.git
@@ -21,16 +23,42 @@ docker compose up -d --wait
 
 The database is then available on `localhost:5433`, with the login details in `.env`.
 
-### Download and validate data
+### 2. Set up Python environment & download raw data
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -e ".[dev]"
 python scripts/download_data.py
+```
+
+*(Optional) Run the raw CSV validation scripts:*
+
+```bash
 python scripts/validation/validate_matches.py data/raw/atp/atp_matches_*.csv
 python scripts/validation/validate_players.py data/raw/atp/atp_matches_*.csv
 ```
+
+### 3. Clean and load into PostgreSQL
+
+`scripts/load_db.py` applies `sql/schema.sql` (`players`, `tournaments`, `matches`), cleans the raw CSVs, and bulk-upserts them idempotently (safe to re-run without duplicates):
+
+```bash
+python scripts/load_db.py --dry-run   # clean & validate without writing to DB
+python scripts/load_db.py             # apply schema and load all downloaded ATP seasons
+```
+
+### 4. Run tests
+
+```bash
+pytest -v
+```
+
+## Documentation
+
+- [Database Schema & Loading Architecture](docs/database_schema.md)
+- [Data Validation Findings](docs/data_validation.md)
+- [Design Decisions](docs/design_decisions.md)
 
 ## Data & License
 
