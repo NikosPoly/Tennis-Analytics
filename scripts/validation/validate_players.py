@@ -161,15 +161,15 @@ def main() -> None:
     parser.add_argument(
         "--players",
         type=Path,
-        default=Path("data/atp_players.csv"),
-        help="Path to players CSV (default: data/atp_players.csv)",
+        default=Path("data/raw/atp/atp_players.csv"),
+        help="Path to players CSV (default: data/raw/atp/atp_players.csv)",
     )
     parser.add_argument(
         "matches",
         nargs="*",
         type=Path,
-        default=[Path("data/atp_matches_2025.csv")],
-        help="Match CSV file(s) to cross-check (default: data/atp_matches_2025.csv)",
+        default=[Path("data/raw/atp/atp_matches_2025.csv")],
+        help="Match CSV file(s) to cross-check (default: data/raw/atp/atp_matches_2025.csv)",
     )
     args = parser.parse_args()
 

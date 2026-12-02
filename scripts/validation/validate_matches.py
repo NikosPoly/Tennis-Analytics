@@ -244,8 +244,8 @@ def main() -> None:
         "files",
         nargs="*",
         type=Path,
-        default=[Path("data/atp_matches_2025.csv")],
-        help="CSV file(s) to validate (default: data/atp_matches_2025.csv)",
+        default=[Path("data/raw/atp/atp_matches_2025.csv")],
+        help="CSV file(s) to validate (default: data/raw/atp/atp_matches_2025.csv)",
     )
     args = parser.parse_args()
 
