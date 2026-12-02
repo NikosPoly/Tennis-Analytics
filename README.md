@@ -56,6 +56,7 @@ pytest -v
 
 ## Documentation
 
+- [Project Roadmap](docs/roadmap.md)
 - [Database Schema & Loading Architecture](docs/database_schema.md)
 - [Data Validation Findings](docs/data_validation.md)
 - [Design Decisions](docs/design_decisions.md)
