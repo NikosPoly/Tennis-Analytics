@@ -26,10 +26,10 @@ A living record of key scope, data, database, and modelling decisions made durin
 
 Designed so expanding to older ATP seasons (back to 1968) or WTA later does not break existing tables or loaders:
 
-1. **Include `tour` in primary keys:** Key tables by `(tour, player_id)`, `(tour, tourney_id)`, and `(tour, tourney_id, match_num)` because ATP and WTA numeric IDs can overlap.
+1. **Include `tour` in primary keys:** Key tables by `(tour, player_id)`, `(tour, tourney_id)`, and a deterministic single-column `match_uid` (`<tour>:<tourney_id>:<match_num>`) enforced alongside `UNIQUE (tour, tourney_id, match_num)` on `matches`. This prevents ATP/WTA ID collisions while giving downstream Elo and ML feature tables a clean single-column foreign key to `matches`.
 2. **Avoid rigid PostgreSQL `ENUM` types:** Store categorical codes (`surface`, `tourney_level`, `round`, `hand`, `entry`, `completion_status`) as `TEXT` rather than fixed `ENUM`s. New codes discovered in older eras or WTA (e.g. `Carpet`, `O`, `BR`, `ER`, `'A'` hand, WTA levels `P`/`PM`/`I`) will load without schema migrations.
 3. **Keep non-essential columns nullable:** Allow `NULL` for `tournaments.surface`, `players.name_first`, `players.name_last`, `players.hand`, `players.birth_date`, `players.height_cm`, `matches.minutes`, match stats, rankings, seeds, entries, and ages.
-4. **Use only truly universal `CHECK` constraints:** Prefer safe bounds (e.g. `best_of > 0`, non-negative counts where applicable) over modern-era assumptions (e.g. avoid hardcoding `best_of IN (3, 5)` since older eras had edge cases, and do not reject match rows on rare upstream serve-math quirks such as Roland Garros 2024–2025).
+4. **Use only truly universal `CHECK` constraints:** Prefer safe bounds (e.g. `best_of > 0`, `minutes > 0`, `winner_id <> loser_id`, non-negative counts where applicable) over modern-era assumptions (e.g. avoid hardcoding `best_of IN (3, 5)` since older eras had edge cases). Preserve rare upstream serve-math quirks (such as the 4 Roland Garros 2024–2025 matches) and flag them with `matches.has_stat_anomaly BOOLEAN DEFAULT FALSE` instead of rejecting rows.
 5. **Store missing values as `NULL`, never `0`:**
    - Null out all 18 serve/BP stats for walkovers (`W/O`, `Walkover`) and rows where both `w_svpt == 0` and `l_svpt == 0`.
    - Convert `minutes == 0` to `NULL`.
@@ -39,7 +39,7 @@ Designed so expanding to older ATP seasons (back to 1968) or WTA later does not 
    - Treat `tourney_date` as the tournament start week, not the exact match day.
    - Parse valid `YYYYMMDD` player DOBs into `birth_date DATE` (`NULL` for partial dates like `18890000`) and retain `birth_year SMALLINT`.
 7. **Canonical `players` table + match-time snapshots:** Use `atp_players.csv` as the single source of truth for static/latest player metadata (`players`), while keeping time-dependent match snapshots (`age`, `rank`, `rank_points`, `seed`, `entry`) on `matches`.
-8. **Idempotent loading:** Loading scripts must be safe to re-run without creating duplicates (using `ON CONFLICT DO UPDATE` / clean upserts), and schema DDL will live in versioned SQL under `sql/`.
+8. **Idempotent bulk loading & package separation:** Keep schema DDL in `sql/schema.sql`, pure cleaning transformations in `src/tennis_analytics/cleaning.py` (covered by `tests/test_cleaning.py`), database connection helpers in `src/tennis_analytics/db.py`, and bulk loading in `src/tennis_analytics/loader.py` invoked by `scripts/load_db.py`. The loader streams rows via PostgreSQL `COPY` into temporary staging tables (`ON COMMIT DROP`) and runs set-based `INSERT ... ON CONFLICT DO UPDATE ... WHERE (...) IS DISTINCT FROM (...)` inside a single atomic transaction so re-runs create zero duplicates and skip unchanged writes. See `docs/database_schema.md` for full table and pipeline details.
 
 ---
 
