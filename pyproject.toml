@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tennis-analytics"
+version = "0.1.0"
+description = "End-to-end professional tennis data pipeline, PostgreSQL analytics, and match prediction."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "pandas",
+    "psycopg[binary]",
+    "python-dotenv",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
