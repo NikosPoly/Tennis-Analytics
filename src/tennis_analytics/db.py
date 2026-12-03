@@ -15,6 +15,7 @@ DEFAULT_PORT = 5433
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ENV_PATH = PROJECT_ROOT / ".env"
 DEFAULT_SCHEMA_PATH = PROJECT_ROOT / "sql" / "schema.sql"
+DEFAULT_VIEWS_PATH = PROJECT_ROOT / "sql" / "views.sql"
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,12 +80,25 @@ def get_connection(
     return psycopg.connect(**cfg.connect_kwargs())
 
 
+def apply_sql_file(conn: psycopg.Connection, sql_path: Path) -> None:
+    """Execute an idempotent SQL script inside a single transaction."""
+    sql_text = sql_path.read_text(encoding="utf-8")
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute(sql_text)
+
+
 def apply_schema(
     conn: psycopg.Connection,
     schema_path: Path = DEFAULT_SCHEMA_PATH,
 ) -> None:
     """Execute the idempotent SQL schema file inside a transaction."""
-    sql = schema_path.read_text(encoding="utf-8")
-    with conn.transaction():
-        with conn.cursor() as cur:
-            cur.execute(sql)
+    apply_sql_file(conn, schema_path)
+
+
+def apply_views(
+    conn: psycopg.Connection,
+    views_path: Path = DEFAULT_VIEWS_PATH,
+) -> None:
+    """Execute the idempotent SQL analytics views file inside a transaction."""
+    apply_sql_file(conn, views_path)
