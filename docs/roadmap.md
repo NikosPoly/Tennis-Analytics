@@ -22,19 +22,20 @@ A milestone plan for **Tennis Analytics**: building from raw ATP match data in P
 
 ---
 
-### Milestone 2 — SQL Analytics Views & Exploratory Analysis *(Next)*
+### Milestone 2 — SQL Analytics Views & Exploratory Analysis ✅ *(Complete)*
 - **Branch:** `feat/sql-analytics`
 - **Deliverables:**
-  - `sql/views.sql` — reusable, idempotent PostgreSQL views:
-    - `v_match_details`: joins `matches`, `tournaments`, and winner/loser `players`, adding a canonical `round_order` for deterministic chronological ordering (needed by Elo and feature engineering).
-    - `v_player_career_stats`: player match counts, win rates, titles, and serve/return averages (overall and by surface).
-    - `v_head_to_head`: pairwise rivalry summaries overall and split by surface.
-  - `notebooks/01_eda_atp_overview.ipynb` — focused exploratory notebook verifying the SQL views with charts on surface distributions, serve/return profiles, upset rates, and notable rivalries.
-  - `docs/sql_analytics.md` — short reference documenting the views and round-ordering conventions.
+  - `sql/views.sql` + `scripts/apply_views.py` — reusable, idempotent multi-tour PostgreSQL views:
+    - `v_match_details` (`79,299` rows): joins `matches`, `tournaments`, and winner/loser `players`, adding canonical `round_order` and `is_upset`.
+    - `v_player_career_stats` (`8,548` rows): career (`surface = 'All'`) and per-surface W–L records (excluding walkovers), individual titles, and weighted serve/return averages.
+    - `v_head_to_head` (`99,760` rows): canonical unordered pairwise rivalry summaries (`player_a_id < player_b_id`) overall and split by surface.
+  - `tests/test_views.py` — PostgreSQL integration tests verifying view idempotency, row integrity, `round_order`, stat bounds, and ATP historical benchmarks.
+  - `notebooks/01_eda_atp_overview.ipynb` — exploratory notebook verifying the SQL views with charts on surface trends, serve/return profiles, upset rates, career leaders, and notable rivalries.
+  - `docs/sql_analytics.md` — reference documenting the views, `round_order`, and walkover/title/stat conventions.
 
 ---
 
-### Milestone 3 — Chronological Elo & Surface Elo Ratings
+### Milestone 3 — Chronological Elo & Surface Elo Ratings *(Next)*
 - **Branch:** `feat/elo-ratings`
 - **Deliverables:**
   - `src/tennis_analytics/elo.py` — pure chronological Elo engine computing both **overall Elo** and **surface-specific Elo** (`Hard`, `Clay`, `Grass`, `Carpet`), excluding walkovers and documenting retirement/default policy and K-factor / inactivity decay choices.
