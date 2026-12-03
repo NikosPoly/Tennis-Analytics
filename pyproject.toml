@@ -18,6 +18,11 @@ dependencies = [
 dev = [
     "pytest",
 ]
+eda = [
+    "matplotlib",
+    "seaborn",
+    "jupyterlab",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
