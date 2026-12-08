@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import TYPE_CHECKING
+
 import pandas as pd
 import streamlit as st
 
@@ -16,6 +19,10 @@ from tennis_analytics.analytics import (
     fetch_tour_overview,
 )
 from tennis_analytics.db import get_connection
+
+if TYPE_CHECKING:
+    from tennis_analytics.prediction.inference import InferenceContext
+    from tennis_analytics.prediction.modeling import TrainedModelArtifact
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -73,3 +80,28 @@ def get_head_to_head_matches(
     """Return chronological H2H match log oriented to (player_a_id, player_b_id)."""
     with get_connection() as conn:
         return fetch_head_to_head_matches(conn, player_a_id, player_b_id, tour=tour)
+
+
+def get_model_artifact_path(tour: str) -> Path:
+    """Return the expected default path for a tour's trained ML artifact."""
+    from tennis_analytics.prediction.modeling import default_artifact_path
+
+    return default_artifact_path(tour)
+
+
+@st.cache_resource(show_spinner="Loading trained ML model and player state...")
+def get_prediction_resources(
+    tour: str,
+) -> tuple[TrainedModelArtifact, InferenceContext]:
+    """Load and cache the trained model artifact and PostgreSQL `InferenceContext`."""
+    from tennis_analytics.prediction.inference import load_inference_context
+    from tennis_analytics.prediction.modeling import load_model_artifact
+
+    artifact = load_model_artifact(tour=tour)
+    with get_connection() as conn:
+        context = load_inference_context(
+            conn,
+            tour=tour,
+            feature_config=artifact.feature_config,
+        )
+    return artifact, context

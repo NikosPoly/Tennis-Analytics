@@ -352,10 +352,24 @@ def build_h2h_elo_chart(
     return _apply_base_layout(fig, title=title, height=450)
 
 
+_MODEL_DISPLAY_NAMES: dict[str, str] = {
+    "lightgbm": "LightGBM",
+    "logistic_regression": "Logistic Regression",
+}
+
+
+def format_model_name(model_name: str) -> str:
+    """Return a properly cased display name for a trained model identifier."""
+    return _MODEL_DISPLAY_NAMES.get(
+        model_name.strip().lower(),
+        model_name.replace("_", " ").title(),
+    )
+
+
 def build_probability_comparison_chart(prediction: MatchPrediction) -> go.Figure:
     """Build a 100% stacked horizontal bar chart comparing ML vs. Elo win probabilities."""
     surf_label = prediction.surface or "Overall"
-    model_label = f"ML ({prediction.model_name.replace('_', ' ').title()})"
+    model_label = f"ML ({format_model_name(prediction.model_name)})"
     rows = [
         (f"Surface Elo ({surf_label})", prediction.surface_elo_prob_a),
         ("Overall Elo", prediction.overall_elo_prob_a),
@@ -405,7 +419,6 @@ def build_probability_comparison_chart(prediction: MatchPrediction) -> go.Figure
         line_color="rgba(15, 23, 42, 0.5)",
         line_width=1.5,
     )
-    fig.update_layout(barmode="stack")
     fig.update_xaxes(
         title_text="Win Probability (%)",
         range=[0.0, 100.0],
@@ -413,11 +426,13 @@ def build_probability_comparison_chart(prediction: MatchPrediction) -> go.Figure
         showgrid=False,
     )
     fig.update_yaxes(title_text="")
-    return _apply_base_layout(
+    fig = _apply_base_layout(
         fig,
         title="Win Probability Comparison — ML Model vs. Elo Baselines",
         height=310,
     )
+    fig.update_layout(barmode="stack", legend_traceorder="normal")
+    return fig
 
 
 def build_drivers_chart(

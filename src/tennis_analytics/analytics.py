@@ -16,6 +16,7 @@ import psycopg
 from tennis_analytics.cleaning import normalize_tour
 
 SURFACE_ORDER: tuple[str, ...] = ("All", "Hard", "Clay", "Grass", "Carpet", "Unknown")
+INACTIVE_PLAYER_DAYS = 365
 
 TOURNEY_LEVEL_LABELS: dict[str, str] = {
     "G": "Grand Slam",
@@ -24,6 +25,16 @@ TOURNEY_LEVEL_LABELS: dict[str, str] = {
     "A": "ATP 250 / 500",
     "O": "Olympics",
     "D": "Davis Cup",
+}
+
+# Valid court surfaces per tournament level (modern ATP + historical Carpet where it existed).
+SURFACES_BY_TOURNEY_LEVEL: dict[str, tuple[str, ...]] = {
+    "G": ("Hard", "Clay", "Grass"),
+    "M": ("Hard", "Clay", "Carpet"),
+    "A": ("Hard", "Clay", "Grass", "Carpet"),
+    "F": ("Hard", "Carpet"),
+    "O": ("Hard", "Clay", "Grass"),
+    "D": ("Hard", "Clay", "Grass", "Carpet"),
 }
 
 HAND_LABELS: dict[str, str] = {
@@ -186,6 +197,54 @@ def format_hand(hand: str | None) -> str:
     if not hand:
         return "Unknown"
     return HAND_LABELS.get(hand.strip().upper(), hand)
+
+
+def _coerce_optional_date(value: object) -> date | None:
+    """Convert a `date` or pandas Timestamp to `datetime.date`, or `None` when missing."""
+    if value is None or pd.isna(value):
+        return None
+    if isinstance(value, pd.Timestamp):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return pd.Timestamp(value).date()
+
+
+def is_player_inactive(
+    last_match_date: object,
+    reference_date: object,
+    *,
+    threshold_days: int = INACTIVE_PLAYER_DAYS,
+) -> bool:
+    """Return True when a player has no tour match within `threshold_days` of `reference_date`."""
+    last_dt = _coerce_optional_date(last_match_date)
+    ref_dt = _coerce_optional_date(reference_date)
+    if last_dt is None or ref_dt is None:
+        return False
+    return (ref_dt - last_dt).days > threshold_days
+
+
+def format_month_year(value: object) -> str:
+    """Format a date-like value as `'Nov 2024'`, or `'—'` when missing."""
+    dt = _coerce_optional_date(value)
+    return "—" if dt is None else dt.strftime("%b %Y")
+
+
+def default_best_of_for_level(tourney_level: str | None) -> int:
+    """Return modern ATP match format (`5` for Grand Slams `'G'`, `3` for all other levels)."""
+    if tourney_level and tourney_level.strip().upper() == "G":
+        return 5
+    return 3
+
+
+def allowed_surfaces_for_level(tourney_level: str | None) -> tuple[str, ...]:
+    """Return valid court surfaces for a tournament level (including historical Carpet where used)."""
+    if not tourney_level:
+        return ("Hard", "Clay", "Grass", "Carpet")
+    return SURFACES_BY_TOURNEY_LEVEL.get(
+        tourney_level.strip().upper(),
+        ("Hard", "Clay", "Grass", "Carpet"),
+    )
 
 
 def sort_surface_rows(

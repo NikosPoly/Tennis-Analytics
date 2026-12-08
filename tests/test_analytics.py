@@ -13,7 +13,9 @@ from tennis_analytics.analytics import (
     FEATURE_LABELS,
     H2H_SUMMARY_COLUMNS,
     SERVE_RETURN_METRICS,
+    allowed_surfaces_for_level,
     build_player_display_labels,
+    default_best_of_for_level,
     fetch_available_tours,
     fetch_head_to_head_matches,
     fetch_head_to_head_summary,
@@ -23,7 +25,9 @@ from tennis_analytics.analytics import (
     fetch_tour_overview,
     format_feature_label,
     format_hand,
+    format_month_year,
     format_tourney_level,
+    is_player_inactive,
     orient_head_to_head_summary,
     sort_surface_rows,
 )
@@ -46,6 +50,27 @@ def test_feature_labels_cover_all_ml_features() -> None:
     assert format_hand("L") == "Left-handed"
     assert format_hand(None) == "Unknown"
     assert len(SERVE_RETURN_METRICS) == 11
+
+
+def test_inactivity_and_modern_format_helpers() -> None:
+    ref = date(2026, 6, 1)
+    assert is_player_inactive(date(2024, 11, 19), ref) is True
+    assert is_player_inactive(date(2026, 5, 1), ref) is False
+    assert is_player_inactive(None, ref) is False
+    assert is_player_inactive(pd.NaT, ref) is False
+    assert format_month_year(date(2024, 11, 19)) == "Nov 2024"
+    assert format_month_year(None) == "—"
+    assert default_best_of_for_level("G") == 5
+    assert default_best_of_for_level("g") == 5
+    assert default_best_of_for_level("M") == 3
+    assert default_best_of_for_level("A") == 3
+    assert default_best_of_for_level(None) == 3
+    assert allowed_surfaces_for_level("G") == ("Hard", "Clay", "Grass")
+    assert allowed_surfaces_for_level("M") == ("Hard", "Clay", "Carpet")
+    assert allowed_surfaces_for_level("F") == ("Hard", "Carpet")
+    assert allowed_surfaces_for_level("O") == ("Hard", "Clay", "Grass")
+    assert allowed_surfaces_for_level("A") == ("Hard", "Clay", "Grass", "Carpet")
+    assert allowed_surfaces_for_level("D") == ("Hard", "Clay", "Grass", "Carpet")
 
 
 def test_sort_surface_rows_canonical_order() -> None:

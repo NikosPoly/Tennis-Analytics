@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pandas as pd
 import streamlit as st
 
 from data import get_player_career_stats, get_player_elo_history
-from tennis_analytics.analytics import format_hand, format_tourney_level
+from tennis_analytics.analytics import (
+    format_hand,
+    format_month_year,
+    format_tourney_level,
+    is_player_inactive,
+)
 from tennis_analytics.charts import build_player_elo_chart, build_serve_return_chart
 
 
@@ -72,7 +79,12 @@ def _format_match_log(history: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def render_player_explorer(tour: str, directory: pd.DataFrame) -> None:
+def render_player_explorer(
+    tour: str,
+    directory: pd.DataFrame,
+    *,
+    latest_tourney_date: date | None = None,
+) -> None:
     """Render the Player Explorer tab."""
     if directory.empty:
         st.info("No players found in the database for this tour.")
@@ -104,6 +116,9 @@ def render_player_explorer(tour: str, directory: pd.DataFrame) -> None:
 
     all_row = career_df[career_df["surface"] == "All"].iloc[0]
 
+    last_match_date = all_row["last_match_date"]
+    inactive = is_player_inactive(last_match_date, latest_tourney_date)
+
     # Player bio header.
     bio_parts: list[str] = []
     if pd.notna(all_row["ioc"]) and str(all_row["ioc"]).strip():
@@ -113,10 +128,11 @@ def render_player_explorer(tour: str, directory: pd.DataFrame) -> None:
         bio_parts.append(f"{int(all_row['height_cm'])} cm")
     if pd.notna(all_row["birth_year"]):
         bio_parts.append(f"Born {int(all_row['birth_year'])}")
-    if pd.notna(all_row["first_match_date"]) and pd.notna(all_row["last_match_date"]):
-        bio_parts.append(
-            f"Active {all_row['first_match_date'].year}–{all_row['last_match_date'].year}"
-        )
+    if pd.notna(all_row["first_match_date"]) and pd.notna(last_match_date):
+        active_span = f"Active {all_row['first_match_date'].year}–{last_match_date.year}"
+        if inactive:
+            active_span += " (inactive / retired)"
+        bio_parts.append(active_span)
 
     st.subheader(player_name)
     st.caption(" · ".join(bio_parts))
@@ -126,6 +142,13 @@ def render_player_explorer(tour: str, directory: pd.DataFrame) -> None:
     if not history_df.empty and history_df["elo_after"].notna().any():
         peak_row = history_df.loc[history_df["elo_after"].idxmax()]
         peak_delta = f"{peak_row['season']} {peak_row['tourney_name']}"
+
+    elo_label = "Final / Latest Elo" if inactive else "Current Elo"
+    elo_note = (
+        f"Last match: {format_month_year(last_match_date)}"
+        if inactive
+        else f"As of {format_month_year(last_match_date)}"
+    )
 
     # Top KPI cards.
     col1, col2, col3, col4, col5 = st.columns(5)
@@ -144,8 +167,11 @@ def render_player_explorer(tour: str, directory: pd.DataFrame) -> None:
         delta_arrow="off",
     )
     col3.metric(
-        "Current Elo",
+        elo_label,
         _fmt_elo(player_row["current_elo"]),
+        delta=elo_note,
+        delta_color="off",
+        delta_arrow="off",
     )
     col4.metric(
         "Peak Overall Elo",

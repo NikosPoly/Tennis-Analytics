@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pandas as pd
 import streamlit as st
 
@@ -10,7 +12,11 @@ from data import (
     get_head_to_head_summary,
     get_player_elo_history,
 )
-from tennis_analytics.analytics import format_tourney_level
+from tennis_analytics.analytics import (
+    format_month_year,
+    format_tourney_level,
+    is_player_inactive,
+)
 from tennis_analytics.charts import build_h2h_elo_chart
 
 
@@ -84,7 +90,12 @@ def _format_h2h_match_log(
     )
 
 
-def render_head_to_head(tour: str, directory: pd.DataFrame) -> None:
+def render_head_to_head(
+    tour: str,
+    directory: pd.DataFrame,
+    *,
+    latest_tourney_date: date | None = None,
+) -> None:
     """Render the Head-to-Head Explorer tab."""
     if len(directory) < 2:
         st.info("At least two players are required for Head-to-Head exploration.")
@@ -178,7 +189,7 @@ def render_head_to_head(tour: str, directory: pd.DataFrame) -> None:
         delta_arrow="off",
     )
     k3.metric(
-        "Current Overall Elo",
+        "Latest Overall Elo",
         f"{_fmt_elo(elo_a)} vs {_fmt_elo(elo_b)}",
         delta=elo_gap,
         delta_color="off",
@@ -191,6 +202,22 @@ def render_head_to_head(tour: str, directory: pd.DataFrame) -> None:
         delta_color="off",
         delta_arrow="off",
     )
+
+    inactive_notes: list[str] = []
+    if is_player_inactive(row_a["last_match_date"], latest_tourney_date):
+        inactive_notes.append(
+            f"**{name_a}** (last tour match: {format_month_year(row_a['last_match_date'])})"
+        )
+    if is_player_inactive(row_b["last_match_date"], latest_tourney_date):
+        inactive_notes.append(
+            f"**{name_b}** (last tour match: {format_month_year(row_b['last_match_date'])})"
+        )
+    if inactive_notes:
+        st.caption(
+            "Inactive / retired notice: "
+            + " and ".join(inactive_notes)
+            + " — Latest Elo reflects their final recorded rating in this dataset."
+        )
 
     # Surface breakdown table.
     st.markdown("---")

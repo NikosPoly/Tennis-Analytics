@@ -11,6 +11,7 @@ import streamlit as st
 
 from data import get_available_tours, get_player_directory, get_tour_overview
 from views.head_to_head import render_head_to_head
+from views.matchup_predictor import render_matchup_predictor
 from views.player_explorer import render_player_explorer
 
 st.set_page_config(
@@ -82,8 +83,9 @@ def _render_sidebar() -> tuple[str, object]:
             )
 
         st.markdown("---")
-        if st.button("Refresh DB Cache", width="stretch"):
+        if st.button("Refresh DB & Model Cache", width="stretch"):
             st.cache_data.clear()
+            st.cache_resource.clear()
             st.rerun()
 
         st.caption(
@@ -95,7 +97,7 @@ def _render_sidebar() -> tuple[str, object]:
 
 
 def main() -> None:
-    tour, _overview = _render_sidebar()
+    tour, overview = _render_sidebar()
 
     try:
         directory = get_player_directory(tour, min_matches=1)
@@ -109,18 +111,34 @@ def main() -> None:
 
     st.title(f"Tennis Analytics — {tour.upper()} Explorer")
 
-    tab_player, tab_h2h = st.tabs(
+    tab_player, tab_h2h, tab_predictor = st.tabs(
         [
             "🎾 Player Explorer",
             "⚔️ Head-to-Head Explorer",
+            "🤖 Matchup Predictor",
         ]
     )
 
     with tab_player:
-        render_player_explorer(tour, directory)
+        render_player_explorer(
+            tour,
+            directory,
+            latest_tourney_date=overview.latest_tourney_date,
+        )
 
     with tab_h2h:
-        render_head_to_head(tour, directory)
+        render_head_to_head(
+            tour,
+            directory,
+            latest_tourney_date=overview.latest_tourney_date,
+        )
+
+    with tab_predictor:
+        render_matchup_predictor(
+            tour,
+            directory,
+            latest_tourney_date=overview.latest_tourney_date,
+        )
 
 
 if __name__ == "__main__":
