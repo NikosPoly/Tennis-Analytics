@@ -3,7 +3,7 @@
 An end-to-end data project on professional tennis matches: load the data into
 PostgreSQL, analyse it and predict match winners.
 
-**Status:** active development. Milestones 1–2 are complete: raw ATP 2000–2026 download & validation, PostgreSQL schema & idempotent bulk loader, SQL analytics views (`v_match_details`, `v_player_career_stats`, `v_head_to_head`), automated tests, and the initial ATP exploratory notebook.
+**Status:** active development. Milestones 1–3 are complete: raw ATP 2000–2026 download & validation, PostgreSQL schema & idempotent bulk loader, SQL analytics views (`v_match_details`, `v_player_career_stats`, `v_head_to_head`), chronological overall & surface Elo ratings (`match_elo`), automated tests, and exploratory/evaluation notebooks.
 
 ## Requirements
 
@@ -57,9 +57,19 @@ python scripts/apply_views.py
 jupyter lab notebooks/01_eda_atp_overview.ipynb
 ```
 
-### 5. Run tests
+### 5. Compute chronological Elo & surface Elo ratings
 
-Runs cleaning unit tests plus PostgreSQL view integration tests when the database is up:
+`scripts/compute_elo.py` computes overall and surface-specific Elo ratings chronologically, bulk-upserts `match_elo` idempotently, and prints time-split baseline metrics:
+
+```bash
+python scripts/compute_elo.py --dry-run   # compute & evaluate without writing to DB
+python scripts/compute_elo.py             # populate match_elo (0 rows updated on re-run)
+jupyter lab notebooks/02_elo_ratings_evaluation.ipynb
+```
+
+### 6. Run tests
+
+Runs cleaning and Elo unit tests plus PostgreSQL view and Elo integration tests when the database is up:
 
 ```bash
 pytest -v
@@ -70,6 +80,7 @@ pytest -v
 - [Project Roadmap](docs/roadmap.md)
 - [Database Schema & Loading Architecture](docs/database_schema.md)
 - [SQL Analytics Views & Conventions](docs/sql_analytics.md)
+- [Chronological Elo & Surface Elo Ratings](docs/elo_ratings.md)
 - [Data Validation Findings](docs/data_validation.md)
 - [Design Decisions](docs/design_decisions.md)
 
