@@ -58,13 +58,17 @@ A milestone plan for **Tennis Analytics**: building from raw ATP match data in P
 
 ---
 
-### Milestone 5 — Interactive Explorer & Matchup App *(Next)*
+### Milestone 5 — Interactive Explorer & Matchup App ✅ *(Complete)*
 - **Branch:** `feat/streamlit-app`
 - **Deliverables:**
-  - Lightweight Streamlit app backed directly by PostgreSQL views (`Milestone 2`), `match_elo` (`Milestone 3`), and the trained match predictor (`Milestone 4`):
-    - **Player Explorer:** career & per-surface stats, serve/return profile, and historical Elo trajectory chart.
-    - **Head-to-Head Explorer:** rivalry match log, surface breakdown, and side-by-side Elo curves.
-    - **Matchup Predictor:** select any two players, surface, and tournament format to compare Elo vs. ML win probabilities and inspect the key pre-match drivers behind the prediction.
+  - Optional `app` dependency extra in `pyproject.toml` (`streamlit`, `plotly`).
+  - `src/tennis_analytics/analytics.py` + `tests/test_analytics.py` — UI-free PostgreSQL query & formatting layer over `v_player_career_stats`, `v_head_to_head`, `v_match_details`, and `match_elo` (fast split directory query, indexed Elo/match histories, caller-oriented H2H summaries, inactive-player detection, modern ATP format/surface rules, and human-readable labels for all 38 ML features).
+  - `src/tennis_analytics/charts.py` + `tests/test_charts.py` — 5 pure Plotly figure builders for player Elo trajectories, serve/return profiles, side-by-side H2H Elo curves with meeting markers, 100% stacked ML vs. Elo probability comparisons, and diverging TreeSHAP/log-odds driver charts.
+  - `app/` (`streamlit_app.py`, `data.py`, `views/player_explorer.py`, `views/head_to_head.py`, `views/matchup_predictor.py`) — cached interactive Streamlit app backed directly by PostgreSQL and the trained match predictor:
+    - **Player Explorer:** career & per-surface stats, serve/return profile, historical Elo trajectory with surface overlays, inactive-player Elo labeling, and filterable match log.
+    - **Head-to-Head Explorer:** two-player selector with quick swap, rivalry KPIs, surface breakdown, side-by-side Elo curves with meeting markers, and full rivalry match log.
+    - **Matchup Predictor:** two-way synced tournament level ↔ match format (`G` ↔ Bo5), valid surface filtering with historical Carpet what-if & inactive-player comeback notices, symmetric `A – B` KPIs, ML vs. Elo probability chart, and top pre-match driver explanations.
+  - `docs/streamlit_app.md` — full reference documenting app architecture, caching, domain guardrails, and launch workflow.
 
 ---
 
