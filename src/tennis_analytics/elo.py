@@ -21,11 +21,17 @@ Key conventions:
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from pathlib import Path
 
 import pandas as pd
+import psycopg
+
+from tennis_analytics.cleaning import normalize_tour
+from tennis_analytics.db import DEFAULT_SCHEMA_PATH, apply_schema, upsert_dataframe
 
 MATCH_ELO_COLUMNS: tuple[str, ...] = (
     "match_uid",
@@ -676,4 +682,193 @@ def evaluate_elo_baselines(
             "brier_score",
             "accuracy",
         ],
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class EloRunSummary:
+    """Summary of an end-to-end PostgreSQL Elo computation and evaluation run."""
+
+    tour: str
+    matches_processed: int
+    matches_updated: int
+    matches_skipped: int
+    rows_affected: int
+    evaluation: pd.DataFrame
+    peak_overall: tuple[tuple[str, float, int], ...]
+    elapsed_seconds: float
+    dry_run: bool = False
+
+
+_FETCH_MATCHES_SQL = """
+SELECT
+    m.match_uid,
+    m.tour,
+    m.tourney_id,
+    t.season,
+    t.tourney_date,
+    m.match_num,
+    m.round,
+    t.surface,
+    t.tourney_level,
+    m.completion_status,
+    m.winner_id,
+    m.loser_id,
+    m.winner_rank,
+    m.loser_rank,
+    NULLIF(BTRIM(CONCAT_WS(' ', pw.name_first, pw.name_last)), '') AS winner_name,
+    NULLIF(BTRIM(CONCAT_WS(' ', pl.name_first, pl.name_last)), '') AS loser_name
+FROM matches AS m
+JOIN tournaments AS t
+    ON t.tour = m.tour
+   AND t.tourney_id = m.tourney_id
+JOIN players AS pw
+    ON pw.tour = m.tour
+   AND pw.player_id = m.winner_id
+JOIN players AS pl
+    ON pl.tour = m.tour
+   AND pl.player_id = m.loser_id
+WHERE m.tour = %s
+ORDER BY
+    t.tourney_date,
+    m.tourney_id,
+    CASE m.round
+        WHEN 'ER'   THEN 10
+        WHEN 'R128' THEN 20
+        WHEN 'R64'  THEN 30
+        WHEN 'R32'  THEN 40
+        WHEN 'R16'  THEN 50
+        WHEN 'RR'   THEN 55
+        WHEN 'QF'   THEN 60
+        WHEN 'SF'   THEN 70
+        WHEN 'BR'   THEN 80
+        WHEN 'F'    THEN 90
+        ELSE 10000
+    END,
+    m.match_num
+"""
+
+
+def fetch_matches_for_elo(
+    conn: psycopg.Connection,
+    tour: str = "atp",
+) -> pd.DataFrame:
+    """Fetch matches for `tour` from PostgreSQL in canonical chronological order."""
+    normalized_tour = normalize_tour(tour)
+    with conn.cursor() as cur:
+        cur.execute(_FETCH_MATCHES_SQL, (normalized_tour,))
+        rows = cur.fetchall()
+        columns = [desc[0] for desc in cur.description or ()]
+    return pd.DataFrame(rows, columns=columns)
+
+
+def load_match_elo(
+    conn: psycopg.Connection,
+    elo_df: pd.DataFrame,
+    *,
+    ensure_schema: bool = True,
+    schema_path: Path = DEFAULT_SCHEMA_PATH,
+) -> int:
+    """Idempotently bulk-upsert `elo_df` into PostgreSQL `match_elo`."""
+    if ensure_schema:
+        apply_schema(conn, schema_path=schema_path)
+    with conn.transaction():
+        return upsert_dataframe(
+            conn,
+            "match_elo",
+            elo_df,
+            MATCH_ELO_COLUMNS,
+            conflict_columns=("match_uid",),
+        )
+
+
+def _extract_peak_overall(
+    merged: pd.DataFrame,
+    *,
+    top_n: int = 5,
+) -> tuple[tuple[str, float, int], ...]:
+    """Return top `top_n` players by peak post-match overall Elo and peak season."""
+    rated = merged.loc[merged["elo_updated"]]
+    if rated.empty or top_n <= 0:
+        return ()
+
+    peak_idx = rated.groupby("winner_id")["winner_elo_after"].idxmax()
+    peaks = (
+        rated.loc[peak_idx, ["winner_name", "winner_elo_after", "season"]]
+        .sort_values("winner_elo_after", ascending=False)
+        .head(top_n)
+    )
+    return tuple(
+        (str(name), float(elo), int(season))
+        for name, elo, season in zip(
+            peaks["winner_name"].tolist(),
+            peaks["winner_elo_after"].tolist(),
+            peaks["season"].tolist(),
+            strict=True,
+        )
+    )
+
+
+def compute_and_load_elo(
+    conn: psycopg.Connection,
+    tour: str = "atp",
+    *,
+    config: EloConfig = DEFAULT_ELO_CONFIG,
+    surface_weight: float = 0.5,
+    ensure_schema: bool = True,
+    schema_path: Path = DEFAULT_SCHEMA_PATH,
+    dry_run: bool = False,
+    top_peaks: int = 5,
+) -> EloRunSummary:
+    """End-to-end helper: fetch matches, compute Elo, upsert `match_elo`, and evaluate."""
+    started = time.perf_counter()
+    normalized_tour = normalize_tour(tour)
+
+    matches_df = fetch_matches_for_elo(conn, tour=normalized_tour)
+    if matches_df.empty:
+        raise ValueError(
+            f"No matches found in PostgreSQL for tour={normalized_tour!r}. "
+            "Run scripts/load_db.py first."
+        )
+
+    elo_df = compute_elo(matches_df, config=config)
+
+    if dry_run:
+        rows_affected = 0
+    else:
+        rows_affected = load_match_elo(
+            conn,
+            elo_df,
+            ensure_schema=ensure_schema,
+            schema_path=schema_path,
+        )
+
+    merged = matches_df.merge(
+        elo_df,
+        on=["match_uid", "tour", "surface"],
+        how="inner",
+        validate="one_to_one",
+    )
+    evaluation = evaluate_elo_baselines(
+        merged,
+        surface_weight=surface_weight,
+        scale=config.scale,
+        eval_statuses=config.update_statuses,
+    )
+    peaks = _extract_peak_overall(merged, top_n=top_peaks)
+
+    matches_updated = int(elo_df["elo_updated"].sum())
+    matches_processed = len(elo_df)
+    elapsed = time.perf_counter() - started
+
+    return EloRunSummary(
+        tour=normalized_tour,
+        matches_processed=matches_processed,
+        matches_updated=matches_updated,
+        matches_skipped=matches_processed - matches_updated,
+        rows_affected=rows_affected,
+        evaluation=evaluation,
+        peak_overall=peaks,
+        elapsed_seconds=elapsed,
+        dry_run=dry_run,
     )

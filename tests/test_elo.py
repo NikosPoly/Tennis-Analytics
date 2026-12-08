@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Iterator
 from datetime import date
 
 import pandas as pd
+import psycopg
 import pytest
 
+from tennis_analytics.db import apply_schema, get_connection
 from tennis_analytics.elo import (
     DEFAULT_ELO_CONFIG,
     MATCH_ELO_COLUMNS,
@@ -18,6 +21,7 @@ from tennis_analytics.elo import (
     binary_brier_score,
     binary_log_loss,
     blended_elo,
+    compute_and_load_elo,
     compute_elo,
     dynamic_k_factor,
     evaluate_elo_baselines,
@@ -450,3 +454,162 @@ def test_metrics_are_symmetric_under_random_player_flip_and_evaluate_baselines()
     assert overall_row["accuracy"] == pytest.approx(0.75)
     assert overall_row["log_loss"] < math.log(2.0)
     assert overall_row["brier_score"] < 0.25
+
+
+# =============================================================================
+# PostgreSQL integration tests (skipped cleanly when local DB is unavailable)
+# =============================================================================
+
+
+@pytest.fixture(scope="module")
+def db_conn() -> Iterator[psycopg.Connection]:
+    """Open a PostgreSQL connection for Elo integration tests, or skip if DB is down."""
+    try:
+        conn = get_connection()
+    except (ValueError, psycopg.OperationalError) as exc:
+        pytest.skip(f"PostgreSQL unavailable for Elo integration tests: {exc}")
+
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT to_regclass('public.matches')")
+            row = cur.fetchone()
+            if row is None or row[0] is None:
+                pytest.skip("Table `matches` does not exist; run scripts/load_db.py first.")
+            cur.execute("SELECT COUNT(*) FROM matches WHERE tour = 'atp'")
+            count_row = cur.fetchone()
+            if count_row is None or int(count_row[0]) == 0:
+                pytest.skip("No ATP matches loaded; run scripts/load_db.py first.")
+
+        apply_schema(conn)
+        yield conn
+    finally:
+        conn.close()
+
+
+def _has_full_atp_2000_2025(conn: psycopg.Connection) -> bool:
+    """Return True if loaded ATP data spans at least seasons 2000 through 2025."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT MIN(season), MAX(season), COUNT(DISTINCT season)
+            FROM tournaments
+            WHERE tour = 'atp'
+            """
+        )
+        row = cur.fetchone()
+    if row is None or row[0] is None:
+        return False
+    min_season, max_season, distinct_seasons = int(row[0]), int(row[1]), int(row[2])
+    return min_season <= 2000 and max_season >= 2025 and distinct_seasons >= 26
+
+
+def test_compute_and_load_elo_is_idempotent_and_matches_row_parity(
+    db_conn: psycopg.Connection,
+) -> None:
+    first = compute_and_load_elo(db_conn, tour="atp")
+    second = compute_and_load_elo(db_conn, tour="atp")
+
+    assert second.rows_affected == 0
+    assert first.matches_processed == second.matches_processed
+
+    with db_conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM matches WHERE tour = 'atp'")
+        matches_count = int(cur.fetchone()[0])
+
+        cur.execute("SELECT COUNT(*) FROM match_elo WHERE tour = 'atp'")
+        elo_count = int(cur.fetchone()[0])
+        assert elo_count == matches_count
+
+        # Verify completion-status update policy matches persisted `elo_updated`.
+        cur.execute(
+            """
+            SELECT COUNT(*)
+            FROM match_elo AS e
+            JOIN matches AS m ON m.match_uid = e.match_uid
+            WHERE e.tour = 'atp'
+              AND (
+                  (m.completion_status IN ('completed', 'retired') AND NOT e.elo_updated)
+                  OR (m.completion_status NOT IN ('completed', 'retired') AND e.elo_updated)
+              )
+            """
+        )
+        assert int(cur.fetchone()[0]) == 0
+
+        # Verify surface column in `match_elo` stays consistent with `tournaments.surface`.
+        cur.execute(
+            """
+            SELECT COUNT(*)
+            FROM match_elo AS e
+            JOIN matches AS m ON m.match_uid = e.match_uid
+            JOIN tournaments AS t
+                ON t.tour = m.tour AND t.tourney_id = m.tourney_id
+            WHERE e.tour = 'atp'
+              AND e.surface IS DISTINCT FROM t.surface
+            """
+        )
+        assert int(cur.fetchone()[0]) == 0
+
+
+def test_atp_historical_elo_sanity_and_validation_baselines(
+    db_conn: psycopg.Connection,
+) -> None:
+    """Spot-check ATP historical Elo invariants and baseline validation quality."""
+    if not _has_full_atp_2000_2025(db_conn):
+        pytest.skip("Full ATP 2000-2025 dataset not loaded.")
+
+    summary = compute_and_load_elo(db_conn, tour="atp")
+
+    # Check validation (2022-2023) baseline performance beats random guessing clearly,
+    # and blended surface Elo improves both log loss and Brier score over overall Elo.
+    val_eval = summary.evaluation.loc[summary.evaluation["split"] == "val"]
+    by_model = val_eval.set_index("model")
+    assert float(by_model.loc["overall_elo", "log_loss"]) < 0.65
+    assert float(by_model.loc["overall_elo", "brier_score"]) < 0.23
+    assert float(by_model.loc["blended_elo_50", "log_loss"]) < float(
+        by_model.loc["overall_elo", "log_loss"]
+    )
+    assert float(by_model.loc["blended_elo_50", "brier_score"]) < float(
+        by_model.loc["overall_elo", "brier_score"]
+    )
+
+    with db_conn.cursor() as cur:
+        # Big Three peak overall Elo should sit comfortably above 2200.
+        cur.execute(
+            """
+            SELECT
+                NULLIF(BTRIM(CONCAT_WS(' ', p.name_first, p.name_last)), '') AS player_name,
+                MAX(e.winner_elo_after) AS peak_overall_elo
+            FROM match_elo AS e
+            JOIN matches AS m ON m.match_uid = e.match_uid
+            JOIN players AS p
+                ON p.tour = m.tour AND p.player_id = m.winner_id
+            WHERE e.tour = 'atp'
+              AND e.elo_updated
+              AND NULLIF(BTRIM(CONCAT_WS(' ', p.name_first, p.name_last)), '') IN (
+                  'Roger Federer', 'Rafael Nadal', 'Novak Djokovic'
+              )
+            GROUP BY 1
+            """
+        )
+        peaks = {str(name): float(peak) for name, peak in cur.fetchall()}
+        for legend in ("Roger Federer", "Rafael Nadal", "Novak Djokovic"):
+            assert 2200.0 < peaks[legend] < 2600.0
+
+        # Rafael Nadal's peak Clay Elo should clearly exceed his peak Hard and Grass Elo.
+        cur.execute(
+            """
+            SELECT e.surface, MAX(e.winner_surface_elo_after) AS peak_surface_elo
+            FROM match_elo AS e
+            JOIN matches AS m ON m.match_uid = e.match_uid
+            JOIN players AS p
+                ON p.tour = m.tour AND p.player_id = m.winner_id
+            WHERE e.tour = 'atp'
+              AND e.elo_updated
+              AND e.surface IN ('Hard', 'Clay', 'Grass')
+              AND NULLIF(BTRIM(CONCAT_WS(' ', p.name_first, p.name_last)), '') = 'Rafael Nadal'
+            GROUP BY e.surface
+            """
+        )
+        nadal_surfaces = {str(surf): float(val) for surf, val in cur.fetchall()}
+        assert nadal_surfaces["Clay"] > nadal_surfaces["Hard"] + 50.0
+        assert nadal_surfaces["Clay"] > nadal_surfaces["Grass"] + 50.0
