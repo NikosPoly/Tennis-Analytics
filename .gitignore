@@ -1,6 +1,6 @@
 .env
 data/
-models/*.joblib
+models/
 .venv/
 __pycache__/
 *.py[cod]
