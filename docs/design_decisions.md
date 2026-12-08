@@ -43,7 +43,18 @@ Designed so expanding to older ATP seasons (back to 1968) or WTA later does not 
 
 ---
 
-## 4. Modelling Guardrails (Planned)
+## 4. SQL Analytics Views & Conventions
+
+Established in `sql/views.sql` (applied via `scripts/apply_views.py`, verified by `tests/test_views.py`, and documented in `docs/sql_analytics.md`):
+
+- **Deterministic round ordering (`round_order`):** Map `ER (10) < R128 (20) < R64 (30) < R32 (40) < R16 (50) < RR (55) < QF (60) < SF (70) < BR (80) < F (90)` (`NULL` for unknown codes) so chronological sorting by `(tourney_date, tourney_id, round_order, match_num)` handles 2007 ATP RR-experiment early rounds, round-robin group stages before knockouts, and Olympic/NextGen bronze-medal matches consistently.
+- **Official ATP walkover & title rules:** Exclude `completion_status = 'walkover'` from official W–L records in `v_player_career_stats` and `v_head_to_head` (while keeping walkovers in `v_match_details` and dedicated walkover columns). Count individual singles titles only on non-abandoned single-final individual events (excluding Davis Cup, multi-rubber team finals like Düsseldorf World Team Cup and ATP Cup, United Cup, Laver Cup, and NextGen Finals).
+- **Single-view surface rollups (`GROUPING SETS`):** Expose both career/rivalry totals (`surface = 'All'`) and per-surface splits (`Hard`, `Clay`, `Grass`, `Carpet`, `Unknown`) inside `v_player_career_stats` and `v_head_to_head` rather than duplicating separate overall vs. surface views.
+- **Weighted serve/return ratios:** Compute serve and return rates as ratio-of-sums cast to `DOUBLE PRECISION` (excluding walkovers and `has_stat_anomaly = TRUE`) so downstream pandas/Python code gets native floats guaranteed to stay within `[0.0, 1.0]`.
+
+---
+
+## 5. Modelling Guardrails (Planned)
 
 Documented up front so feature engineering and tables stay aligned with them:
 

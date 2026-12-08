@@ -3,7 +3,7 @@
 An end-to-end data project on professional tennis matches: load the data into
 PostgreSQL, analyse it and predict match winners.
 
-**Status:** early development. Database setup, raw data download, 2000–2026 validation, PostgreSQL schema, and the idempotent cleaning/loading pipeline are complete.
+**Status:** active development. Milestones 1–2 are complete: raw ATP 2000–2026 download & validation, PostgreSQL schema & idempotent bulk loader, SQL analytics views (`v_match_details`, `v_player_career_stats`, `v_head_to_head`), automated tests, and the initial ATP exploratory notebook.
 
 ## Requirements
 
@@ -28,7 +28,7 @@ The database is then available on `localhost:5433`, with the login details in `.
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev,eda]"   # use ".[dev]" if you do not need notebook/plotting libraries
 python scripts/download_data.py
 ```
 
@@ -48,7 +48,18 @@ python scripts/load_db.py --dry-run   # clean & validate without writing to DB
 python scripts/load_db.py             # apply schema and load all downloaded ATP seasons
 ```
 
-### 4. Run tests
+### 4. Apply SQL analytics views & explore
+
+`scripts/apply_views.py` idempotently applies `sql/views.sql` (`v_match_details`, `v_player_career_stats`, `v_head_to_head`):
+
+```bash
+python scripts/apply_views.py
+jupyter lab notebooks/01_eda_atp_overview.ipynb
+```
+
+### 5. Run tests
+
+Runs cleaning unit tests plus PostgreSQL view integration tests when the database is up:
 
 ```bash
 pytest -v
@@ -58,6 +69,7 @@ pytest -v
 
 - [Project Roadmap](docs/roadmap.md)
 - [Database Schema & Loading Architecture](docs/database_schema.md)
+- [SQL Analytics Views & Conventions](docs/sql_analytics.md)
 - [Data Validation Findings](docs/data_validation.md)
 - [Design Decisions](docs/design_decisions.md)
 
