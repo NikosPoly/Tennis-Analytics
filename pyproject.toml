@@ -23,6 +23,12 @@ eda = [
     "seaborn",
     "jupyterlab",
 ]
+ml = [
+    "numpy",
+    "scikit-learn",
+    "lightgbm",
+    "joblib",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

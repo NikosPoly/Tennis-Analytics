@@ -3,7 +3,7 @@
 An end-to-end data project on professional tennis matches: load the data into
 PostgreSQL, analyse it and predict match winners.
 
-**Status:** active development. Milestones 1–3 are complete: raw ATP 2000–2026 download & validation, PostgreSQL schema & idempotent bulk loader, SQL analytics views (`v_match_details`, `v_player_career_stats`, `v_head_to_head`), chronological overall & surface Elo ratings (`match_elo`), automated tests, and exploratory/evaluation notebooks.
+**Status:** active development. Milestones 1–4 are complete: raw ATP 2000–2026 download & validation, PostgreSQL schema & idempotent bulk loader, SQL analytics views (`v_match_details`, `v_player_career_stats`, `v_head_to_head`), chronological overall & surface Elo ratings (`match_elo`), leakage-free ML match prediction (Symmetric Logistic Regression & LightGBM + `predict_match` inference), automated tests, and exploratory/evaluation notebooks.
 
 ## Requirements
 
@@ -28,7 +28,7 @@ The database is then available on `localhost:5433`, with the login details in `.
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev,eda]"   # use ".[dev]" if you do not need notebook/plotting libraries
+pip install -e ".[dev,eda,ml]"   # use ".[dev,ml]" if you do not need notebook/plotting libraries
 python scripts/download_data.py
 ```
 
@@ -67,9 +67,20 @@ python scripts/compute_elo.py             # populate match_elo (0 rows updated o
 jupyter lab notebooks/02_elo_ratings_evaluation.ipynb
 ```
 
-### 6. Run tests
+### 6. Train the ML match predictor & predict matchups
 
-Runs cleaning and Elo unit tests plus PostgreSQL view and Elo integration tests when the database is up:
+`scripts/train_model.py` builds strictly pre-match features (`match_elo.*_before`, rolling form/serve/return stats, H2H, profile, and layoff/fatigue), benchmarks baselines against Symmetric Logistic Regression and LightGBM on time splits (`2002–2021` / `2022–2023` / `2024–2026`), and saves the selected model under `models/`:
+
+```bash
+python scripts/train_model.py --dry-run   # benchmark without saving model artifact
+python scripts/train_model.py             # train, evaluate, and save models/atp_match_predictor.joblib
+python scripts/predict_match.py "Jannik Sinner" "Carlos Alcaraz" --surface Hard --level G --best-of 5
+jupyter lab notebooks/03_match_prediction_evaluation.ipynb
+```
+
+### 7. Run tests
+
+Runs cleaning, Elo, feature-leakage, modeling, and inference unit tests plus PostgreSQL integration tests when the database is up:
 
 ```bash
 pytest -v
@@ -81,6 +92,7 @@ pytest -v
 - [Database Schema & Loading Architecture](docs/database_schema.md)
 - [SQL Analytics Views & Conventions](docs/sql_analytics.md)
 - [Chronological Elo & Surface Elo Ratings](docs/elo_ratings.md)
+- [Leakage-Free ML Match Predictor](docs/match_prediction.md)
 - [Data Validation Findings](docs/data_validation.md)
 - [Design Decisions](docs/design_decisions.md)
 

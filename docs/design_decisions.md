@@ -66,11 +66,12 @@ Established in `src/tennis_analytics/elo.py` (`match_elo` table in `sql/schema.s
 
 ---
 
-## 6. Modelling Guardrails (Planned)
+## 6. Leakage-Free ML Match Prediction
 
-Documented up front so feature engineering and tables stay aligned with them:
+Established in `src/tennis_analytics/prediction/` (`features.py`, `modeling.py`, `inference.py`), trained via `scripts/train_model.py`, invoked via `scripts/predict_match.py`, verified in `tests/test_features.py`, `tests/test_modeling.py`, and `tests/test_inference.py`, evaluated in `notebooks/03_match_prediction_evaluation.ipynb`, and documented in `docs/match_prediction.md`:
 
-- **Zero target leakage:** A match's `score`, `minutes`, serve/BP stats, `match_elo.*_after` columns, or winner/loser column orientation must never be used as features to predict that match — only information strictly prior to the match (`match_elo.*_before`, pre-match ranks, prior rolling stats).
-- **Symmetric player assignment:** Randomly assign `p1` and `p2` with a fixed seed; target is `p1_win`.
-- **Fatigue / recency features:** Since exact match dates are unavailable, approximate rest/load via days since previous tournament (capturing extended injury layoffs as well as short turnarounds) and matches already played in the current tournament.
-- **Time-based evaluation:** Split chronologically into train (`2000–2021`, evaluating post-burn-in `2002–2021`), validation (`2022–2023`), and held-out test (`2024–2026`); evaluate baselines (higher rank, overall Elo, surface Elo, blended Elo, logistic regression, LightGBM) using **log loss** and **Brier score**.
+- **Dedicated `prediction/` subpackage & zero train–serve skew:** Split ML responsibilities into `features.py` (chronological state + symmetric dataset), `modeling.py` (benchmarks, tuning, calibration, artifact I/O), and `inference.py` (`load_inference_context` + `predict_match`). Both training and live inference call the same `compute_pair_features()` helper and `PlayerStateTracker`.
+- **Structural zero target leakage:** `fetch_matches_for_features()` selects only `match_elo.*_before` columns (never `*_after` or `score`), emits every match's feature row strictly before updating rolling/H2H/fatigue state, and is guarded by future-perturbation invariance tests.
+- **Deterministic symmetry & exact order invariance:** Assign `p1`/`p2` via a `blake2b` hash of `(seed, match_uid)` so `p1_win` stays ~50% balanced and slice-invariant. Enforce exact swap symmetry (`P(A, B) + P(B, A) == 1.0`) in both models: zero-intercept Logistic Regression with constant `0.0` imputation and `StandardScaler(with_mean=False)` on 34 antisymmetric features, and LightGBM trained on mirrored pairs with swap-symmetrized inference and TreeSHAP drivers on all 38 features.
+- **Fatigue / layoff approximations:** Preserve each player's `days_since_prev_tourney` across rounds within the same `tourney_id` (since `tourney_date` is the tournament start week), paired with `>180`-day layoff indicators, in-tournament cumulative matches/minutes played, and 14-day recent match load.
+- **Time-split discipline & artifact hygiene:** Compute chronological state from `2000`, fit on post-burn-in `2002–2021` (`58,911` matches), tune hyperparameters and select the final model (`lightgbm`) strictly on `2022–2023` validation (`5,863` matches), and score `2024–2026` held-out test (`7,412` matches) once (`0.6084` log loss vs. `0.6344` `blended_elo_50`). Keep `ml` dependencies optional (`pip install -e ".[dev,eda,ml]"`) and git-ignore generated local artifacts under `models/`.
