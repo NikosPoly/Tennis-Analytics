@@ -3,7 +3,7 @@
 An end-to-end data project on professional tennis matches: load the data into
 PostgreSQL, analyse it and predict match winners.
 
-**Status:** active development. Milestones 1–4 are complete: raw ATP 2000–2026 download & validation, PostgreSQL schema & idempotent bulk loader, SQL analytics views (`v_match_details`, `v_player_career_stats`, `v_head_to_head`), chronological overall & surface Elo ratings (`match_elo`), leakage-free ML match prediction (Symmetric Logistic Regression & LightGBM + `predict_match` inference), automated tests, and exploratory/evaluation notebooks.
+**Status:** v1 complete (Milestones 1–5): raw ATP 2000–2026 download & validation, PostgreSQL schema & idempotent bulk loader, SQL analytics views (`v_match_details`, `v_player_career_stats`, `v_head_to_head`), chronological overall & surface Elo ratings (`match_elo`), leakage-free ML match prediction (Symmetric Logistic Regression & LightGBM + `predict_match` inference), interactive Streamlit explorer & matchup app (`app/streamlit_app.py`), automated tests, and exploratory/evaluation notebooks.
 
 ## Requirements
 
@@ -28,7 +28,7 @@ The database is then available on `localhost:5433`, with the login details in `.
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev,eda,ml]"   # use ".[dev,ml]" if you do not need notebook/plotting libraries
+pip install -e ".[dev,eda,ml,app]"   # use ".[dev,ml,app]" if you do not need notebook/plotting libraries
 python scripts/download_data.py
 ```
 
@@ -78,9 +78,17 @@ python scripts/predict_match.py "Jannik Sinner" "Carlos Alcaraz" --surface Hard 
 jupyter lab notebooks/03_match_prediction_evaluation.ipynb
 ```
 
-### 7. Run tests
+### 7. Launch the interactive Streamlit app
 
-Runs cleaning, Elo, feature-leakage, modeling, and inference unit tests plus PostgreSQL integration tests when the database is up:
+`app/streamlit_app.py` opens an interactive browser app (`http://localhost:8501`) backed directly by PostgreSQL and the saved ML predictor, with **Player Explorer**, **Head-to-Head Explorer**, and **Matchup Predictor** tabs:
+
+```bash
+streamlit run app/streamlit_app.py
+```
+
+### 8. Run tests
+
+Runs cleaning, Elo, feature-leakage, modeling, inference, analytics, and chart unit tests plus PostgreSQL integration tests when the database is up:
 
 ```bash
 pytest -v
@@ -93,6 +101,7 @@ pytest -v
 - [SQL Analytics Views & Conventions](docs/sql_analytics.md)
 - [Chronological Elo & Surface Elo Ratings](docs/elo_ratings.md)
 - [Leakage-Free ML Match Predictor](docs/match_prediction.md)
+- [Interactive Explorer & Matchup App (Streamlit)](docs/streamlit_app.md)
 - [Data Validation Findings](docs/data_validation.md)
 - [Design Decisions](docs/design_decisions.md)
 
