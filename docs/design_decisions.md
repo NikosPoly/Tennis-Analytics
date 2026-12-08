@@ -54,12 +54,23 @@ Established in `sql/views.sql` (applied via `scripts/apply_views.py`, verified b
 
 ---
 
-## 5. Modelling Guardrails (Planned)
+## 5. Chronological Elo & Surface Elo Ratings
+
+Established in `src/tennis_analytics/elo.py` (`match_elo` table in `sql/schema.sql`, populated via `scripts/compute_elo.py`, verified in `tests/test_elo.py`, evaluated in `notebooks/02_elo_ratings_evaluation.ipynb`, and documented in `docs/elo_ratings.md`):
+
+- **Shared `COPY` upsert primitive:** Moved generic `upsert_dataframe()` into `src/tennis_analytics/db.py` (re-exported in `loader.py`) so both CSV loading and `match_elo` persistence share one tested idempotent staging-table bulk upsert path.
+- **FiveThirtyEight / Tennis Abstract dynamic K-factor:** Initial rating `1500.0` overall and per surface, experience-decayed $K(n) = 250 / (n + 5)^{0.4}$, and a `1.1x` Grand Slam multiplier (`tourney_level = 'G'`).
+- **Explicit completion-status policy:** Update ratings on `completed` and `retired` matches (`elo_updated = TRUE`), and skip `walkover`, `abandoned`, and `default` (`elo_updated = FALSE`, `*_after = *_before`, unchanged match counts) while retaining a 1:1 row in `match_elo` for every match.
+- **Isolated surface pools & `NULL` surface handling:** Maintain independent per-surface Elo for each non-null surface; keep all 6 surface Elo/count columns `NULL` on the 53 Davis Cup matches with `surface IS NULL`. Pair overall + surface ratings with a 50/50 blended baseline (`blended_elo_50`), which outperforms both pure overall Elo and pure surface Elo across every time split (`2002–2021`, `2022–2023`, `2024–2026`).
+- **Un-tuned canonical persistence + layoff feature signal:** Persist `match_elo` using `inactivity_decay_factor = 0.0` (canonical baseline without tuned decay baked into DB storage), while documenting the validation finding (`2022–2023`) that layoff duration beyond 180 days improves log loss and should be engineered explicitly in Milestone 4.
+
+---
+
+## 6. Modelling Guardrails (Planned)
 
 Documented up front so feature engineering and tables stay aligned with them:
 
-- **Zero target leakage:** A match's `score`, `minutes`, serve/BP stats, or winner/loser column orientation must never be used as features to predict that match — only information strictly prior to the match.
+- **Zero target leakage:** A match's `score`, `minutes`, serve/BP stats, `match_elo.*_after` columns, or winner/loser column orientation must never be used as features to predict that match — only information strictly prior to the match (`match_elo.*_before`, pre-match ranks, prior rolling stats).
 - **Symmetric player assignment:** Randomly assign `p1` and `p2` with a fixed seed; target is `p1_win`.
-- **Chronological Elo updates:** Order by `tourney_date`, `tourney_id`, and tournament `round` (handling round-robin `RR` carefully). Exclude walkovers from Elo updates; explicitly decide and document how retirements (`RET`) and defaults (`DEF`) are treated.
-- **Fatigue / recency features:** Since exact match dates are unavailable, approximate rest/load via days since previous tournament and matches already played in the current tournament.
-- **Time-based evaluation:** Split chronologically into train, validation, and test sets; evaluate baselines (higher rank, Elo, surface Elo, logistic regression, LightGBM) using **log loss** and **Brier score**.
+- **Fatigue / recency features:** Since exact match dates are unavailable, approximate rest/load via days since previous tournament (capturing extended injury layoffs as well as short turnarounds) and matches already played in the current tournament.
+- **Time-based evaluation:** Split chronologically into train (`2000–2021`, evaluating post-burn-in `2002–2021`), validation (`2022–2023`), and held-out test (`2024–2026`); evaluate baselines (higher rank, overall Elo, surface Elo, blended Elo, logistic regression, LightGBM) using **log loss** and **Brier score**.

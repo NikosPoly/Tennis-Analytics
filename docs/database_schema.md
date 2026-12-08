@@ -1,16 +1,16 @@
 # Database Schema & Loading Architecture
 
-Reference documentation for the PostgreSQL schema (`sql/schema.sql`), data cleaning pipeline (`src/tennis_analytics/cleaning.py`), and idempotent bulk loader (`src/tennis_analytics/loader.py`, `scripts/load_db.py`).
+Reference documentation for the PostgreSQL schema (`sql/schema.sql`), data cleaning pipeline (`src/tennis_analytics/cleaning.py`), idempotent bulk loader (`src/tennis_analytics/loader.py`, `scripts/load_db.py`), and chronological Elo table (`src/tennis_analytics/elo.py`, `scripts/compute_elo.py`).
 
 ---
 
 ## 1. Overview & Entity Relationships
 
-The database normalizes Jeff Sackmann's raw match and player CSVs into three multi-tour tables:
+The database normalizes Jeff Sackmann's raw match and player CSVs into three core multi-tour tables plus a 1:1 derived `match_elo` table:
 
 ```
 players (tour, player_id)  ◄── winner_id ──┐
-                           ◄── loser_id  ──┼── matches (match_uid)
+                           ◄── loser_id  ──┼── matches (match_uid) ◄── 1:1 ── match_elo (match_uid)
 tournaments (tour, tourney_id) ◄───────────┘
 ```
 
@@ -20,6 +20,7 @@ tournaments (tour, tourney_id) ◄───────────┘
   - `players`: **66,912** rows
   - `tournaments`: **3,757** rows
   - `matches`: **79,299** rows (`76,481` completed, `2,364` retired, `423` walkover, `20` default, `11` abandoned; `4` flagged with `has_stat_anomaly = TRUE`)
+  - `match_elo`: **79,299** rows (`78,845` rated with `elo_updated = TRUE`, `454` skipped with `elo_updated = FALSE`, `53` with `surface IS NULL`)
 
 ---
 
@@ -98,6 +99,22 @@ One row per match with match-time player snapshots, normalized completion status
 
 ---
 
+### `match_elo`
+
+One row per match (1:1 with `matches`) storing strictly pre-match (`*_before`) and post-match (`*_after`) overall and surface Elo ratings plus prior rated match counts. Downstream ML pipelines read only `*_before` columns to guarantee zero target leakage. See [elo_ratings.md](elo_ratings.md) for methodology and benchmarks.
+
+| Column group | Columns | Notes |
+| --- | --- | --- |
+| Keys & flags | `match_uid` (`TEXT` PK), `tour` (`TEXT NOT NULL`), `surface` (`TEXT`), `elo_updated` (`BOOLEAN NOT NULL`) | FK `match_uid` → `matches(match_uid) ON DELETE CASCADE`; `surface` is `NULL` iff `tournaments.surface` is `NULL` |
+| Overall Elo | `winner_elo_before`, `winner_elo_after`, `loser_elo_before`, `loser_elo_after` (`DOUBLE PRECISION NOT NULL`), `winner_matches_before`, `loser_matches_before` (`INTEGER NOT NULL`) | Initial rating `1500.0`; non-negative prior match counts |
+| Surface Elo | `winner_surface_elo_before`, `winner_surface_elo_after`, `loser_surface_elo_before`, `loser_surface_elo_after` (`DOUBLE PRECISION`), `winner_surface_matches_before`, `loser_surface_matches_before` (`INTEGER`) | All 6 columns are `NULL` iff `surface IS NULL` |
+
+- **Primary key:** `match_uid`
+- **Constraints:** `tour` format & `match_uid` prefix match, non-negative match counts, all-null vs. all-non-null surface column consistency, and `*_after = *_before` whenever `NOT elo_updated`.
+- **Indexes:** `idx_match_elo_tour_surface (tour, surface)`.
+
+---
+
 ## 3. Data Cleaning Rules (`cleaning.py`)
 
 All transformations are pure DataFrame functions (`DataFrame` in → `DataFrame` out, no DB side effects), verified by `tests/test_cleaning.py`:
@@ -120,10 +137,14 @@ All transformations are pure DataFrame functions (`DataFrame` in → `DataFrame`
 ```
 scripts/load_db.py          (CLI flags, summary printing)
         │
-        ├──► tennis_analytics.db        (.env config, psycopg connection, apply_schema)
-        └──► tennis_analytics.loader    (CSV discovery, COPY staging upserts, atomic transaction)
+        ├──► tennis_analytics.db        (.env config, psycopg connection, apply_schema, COPY upsert_dataframe)
+        └──► tennis_analytics.loader    (CSV discovery, atomic multi-table load)
                     │
                     └──► tennis_analytics.cleaning  (pure DataFrame cleaners)
+
+scripts/compute_elo.py      (CLI flags, peak Elo check & time-split baseline table)
+        │
+        └──► tennis_analytics.elo       (pure chronological Elo engine + DB fetch/upsert via db.upsert_dataframe)
 ```
 
 ### How Idempotent Bulk Upserts Work

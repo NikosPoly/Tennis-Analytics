@@ -35,17 +35,19 @@ A milestone plan for **Tennis Analytics**: building from raw ATP match data in P
 
 ---
 
-### Milestone 3 — Chronological Elo & Surface Elo Ratings *(Next)*
+### Milestone 3 — Chronological Elo & Surface Elo Ratings ✅ *(Complete)*
 - **Branch:** `feat/elo-ratings`
 - **Deliverables:**
-  - `src/tennis_analytics/elo.py` — pure chronological Elo engine computing both **overall Elo** and **surface-specific Elo** (`Hard`, `Clay`, `Grass`, `Carpet`), excluding walkovers and documenting retirement/default policy and K-factor / inactivity decay choices.
-  - PostgreSQL `match_elo` table (keyed by `match_uid`) storing **pre-match and post-match ratings** for winner and loser so downstream features and queries enforce zero target leakage by design.
-  - CLI script (`scripts/compute_elo.py`) and unit tests (`tests/test_elo.py`).
-  - Baseline evaluation of overall Elo and surface Elo using **log loss** and **Brier score**.
+  - Shared `COPY` staging upsert helper (`upsert_dataframe`) moved to `src/tennis_analytics/db.py` for reuse across ingestion and derived tables.
+  - PostgreSQL `match_elo` table in `sql/schema.sql` (`79,299` rows, 1:1 with `matches`) storing strictly pre-match (`*_before`) and post-match (`*_after`) overall and surface Elo ratings plus prior rated match counts.
+  - `src/tennis_analytics/elo.py` + `scripts/compute_elo.py` — pure chronological Elo engine (`initial=1500`, `K(n) = 250 / (n + 5)^0.4`, `1.1x` Grand Slam multiplier, updates on `completed` + `retired`, skips `walkover`/`abandoned`/`default`, isolates per-surface pools and `NULL` surfaces), idempotent loader, and time-split baseline evaluation (`blended_elo_50` beats `overall_elo` across `2002–2021`, `2022–2023` val, and `2024–2026` test).
+  - `tests/test_elo.py` — 11 pure unit tests + 2 PostgreSQL integration tests verifying ordering, completion-status policy, surface/tour isolation, zero leakage, idempotency, and ATP historical benchmarks.
+  - `notebooks/02_elo_ratings_evaluation.ipynb` — peak overall & surface leaderboards, historical trajectories, calibration curves, and validation-only (`2022–2023`) sensitivity analysis.
+  - `docs/elo_ratings.md` — full reference documenting the Elo formulation, policies, schema, and baseline benchmarks.
 
 ---
 
-### Milestone 4 — Leakage-Free ML Match Predictor
+### Milestone 4 — Leakage-Free ML Match Predictor *(Next)*
 - **Branch:** `feat/match-prediction`
 - **Deliverables:**
   - Symmetric `p1`/`p2` dataset builder with fixed random seed and binary target `p1_win`.
