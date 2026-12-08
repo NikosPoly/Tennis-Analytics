@@ -29,6 +29,10 @@ ml = [
     "lightgbm",
     "joblib",
 ]
+app = [
+    "streamlit",
+    "plotly",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
