@@ -47,23 +47,18 @@ A milestone plan for **Tennis Analytics**: building from raw ATP match data in P
 
 ---
 
-### Milestone 4 — Leakage-Free ML Match Predictor *(Next)*
+### Milestone 4 — Leakage-Free ML Match Predictor ✅ *(Complete)*
 - **Branch:** `feat/match-prediction`
 - **Deliverables:**
-  - Symmetric `p1`/`p2` dataset builder with fixed random seed and binary target `p1_win`.
-  - Strictly pre-match feature pipeline: overall & surface Elo differences, ranking & points differences, rolling recent form and serve/return stats, head-to-head record, player physical/profile attributes, tournament context (`surface`, `tourney_level`, `best_of`), and fatigue/rest approximations (days since previous tournament, matches already played in current tournament).
-  - Time-based evaluation splits (train: `2000–2021`, validation: `2022–2023`, test: `2024–2026`).
-  - Model benchmark progression evaluated on **log loss**, **Brier score**, and calibration plots:
-    1. Higher-ranked player baseline
-    2. Overall Elo
-    3. Surface Elo
-    4. Logistic Regression
-    5. LightGBM
-  - Saved model artifact + clean `predict_match(player_a, player_b, surface, tourney_level, best_of)` inference helper and unit tests verifying zero target leakage.
+  - `src/tennis_analytics/prediction/features.py` — strictly pre-match single-pass chronological feature pipeline (`34` antisymmetric differential/interaction features + `4` tournament context features) reading only `match_elo.*_before` columns, deterministic `blake2b`-hashed `p1`/`p2` symmetric dataset builder (`p1_win`), rolling form & weighted serve/return ratios, H2H, player profile, and layoff/in-tournament fatigue features.
+  - `src/tennis_analytics/prediction/modeling.py` + `scripts/train_model.py` — strict time-split benchmark progression (`train`: `2002–2021` post-burn-in, `val`: `2022–2023`, held-out `test`: `2024–2026`) comparing Higher Rank, Overall Elo, Surface Elo, Blended Elo (50/50), Symmetric Logistic Regression, and Symmetric LightGBM on log loss, Brier score, ECE, and accuracy; LightGBM selected on validation (`0.5992` val / `0.6084` test log loss, `0.2111` test Brier, `0.0268` test ECE — beating `blended_elo_50` by `-0.0260` test log loss across every surface and format).
+  - `src/tennis_analytics/prediction/inference.py` + `scripts/predict_match.py` — `predict_match(player_a, player_b, surface, tourney_level, best_of)` helper and cacheable `load_inference_context()` backed by PostgreSQL + saved joblib artifact (`models/`, git-ignored) with exact order symmetry (`P(A, B) + P(B, A) == 1.0`), Elo comparison, and TreeSHAP/log-odds drivers.
+  - `tests/test_features.py`, `tests/test_modeling.py`, `tests/test_inference.py` — unit and PostgreSQL integration tests verifying zero target leakage (future-perturbation invariance), exact swap symmetry, calibration metrics, artifact round-tripping, and live ATP matchup sanity.
+  - `notebooks/03_match_prediction_evaluation.ipynb` & `docs/match_prediction.md` — benchmark charts, reliability diagrams, surface/format breakdowns, feature importances, and full documentation.
 
 ---
 
-### Milestone 5 — Interactive Explorer & Matchup App
+### Milestone 5 — Interactive Explorer & Matchup App *(Next)*
 - **Branch:** `feat/streamlit-app`
 - **Deliverables:**
   - Lightweight Streamlit app backed directly by PostgreSQL views (`Milestone 2`), `match_elo` (`Milestone 3`), and the trained match predictor (`Milestone 4`):
