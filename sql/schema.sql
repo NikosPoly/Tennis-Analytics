@@ -235,3 +235,93 @@ CREATE INDEX IF NOT EXISTS idx_matches_tour_completion_status
 
 COMMENT ON TABLE matches IS
     'Match-level results, match-time player snapshots, and serve/break-point stats per tour.';
+
+
+-- =============================================================================
+-- 4. match_elo
+-- =============================================================================
+-- One row per match (1:1 with `matches` via `match_uid`) storing strictly
+-- pre-match (`*_before`) and post-match (`*_after`) overall and surface Elo
+-- ratings, plus prior rated match counts.
+--
+-- Downstream feature pipelines read only `*_before` columns to guarantee zero
+-- target leakage. Skipped matches (e.g. walkovers, abandoned, defaults) keep
+-- `elo_updated = FALSE` with `*_after = *_before`. Matches with `surface IS NULL`
+-- still track overall Elo while leaving surface Elo columns NULL.
+
+CREATE TABLE IF NOT EXISTS match_elo (
+    match_uid                      TEXT              NOT NULL,
+    tour                           TEXT              NOT NULL,
+    surface                        TEXT,
+    elo_updated                    BOOLEAN           NOT NULL,
+
+    -- Overall Elo & prior rated match counts
+    winner_elo_before              DOUBLE PRECISION  NOT NULL,
+    winner_elo_after               DOUBLE PRECISION  NOT NULL,
+    loser_elo_before               DOUBLE PRECISION  NOT NULL,
+    loser_elo_after                DOUBLE PRECISION  NOT NULL,
+    winner_matches_before          INTEGER           NOT NULL,
+    loser_matches_before           INTEGER           NOT NULL,
+
+    -- Surface-specific Elo & prior surface rated match counts (NULL when surface IS NULL)
+    winner_surface_elo_before      DOUBLE PRECISION,
+    winner_surface_elo_after       DOUBLE PRECISION,
+    loser_surface_elo_before       DOUBLE PRECISION,
+    loser_surface_elo_after        DOUBLE PRECISION,
+    winner_surface_matches_before  INTEGER,
+    loser_surface_matches_before   INTEGER,
+
+    CONSTRAINT pk_match_elo PRIMARY KEY (match_uid),
+    CONSTRAINT fk_match_elo_match
+        FOREIGN KEY (match_uid)
+        REFERENCES matches (match_uid)
+        ON DELETE CASCADE,
+
+    CONSTRAINT chk_match_elo_tour_format
+        CHECK (tour = LOWER(BTRIM(tour)) AND tour <> ''),
+    CONSTRAINT chk_match_elo_uid_tour_prefix
+        CHECK (LEFT(match_uid, LENGTH(tour) + 1) = tour || ':'),
+    CONSTRAINT chk_match_elo_surface_nonempty
+        CHECK (surface IS NULL OR BTRIM(surface) <> ''),
+    CONSTRAINT chk_match_elo_matches_before_nonneg
+        CHECK (winner_matches_before >= 0 AND loser_matches_before >= 0),
+    CONSTRAINT chk_match_elo_surface_matches_before_nonneg
+        CHECK (winner_surface_matches_before >= 0 AND loser_surface_matches_before >= 0),
+    CONSTRAINT chk_match_elo_surface_null_consistency
+        CHECK (
+            (
+                surface IS NULL
+                AND winner_surface_elo_before IS NULL
+                AND winner_surface_elo_after IS NULL
+                AND loser_surface_elo_before IS NULL
+                AND loser_surface_elo_after IS NULL
+                AND winner_surface_matches_before IS NULL
+                AND loser_surface_matches_before IS NULL
+            )
+            OR (
+                surface IS NOT NULL
+                AND winner_surface_elo_before IS NOT NULL
+                AND winner_surface_elo_after IS NOT NULL
+                AND loser_surface_elo_before IS NOT NULL
+                AND loser_surface_elo_after IS NOT NULL
+                AND winner_surface_matches_before IS NOT NULL
+                AND loser_surface_matches_before IS NOT NULL
+            )
+        ),
+    CONSTRAINT chk_match_elo_skipped_unchanged
+        CHECK (
+            elo_updated
+            OR (
+                winner_elo_after = winner_elo_before
+                AND loser_elo_after = loser_elo_before
+                AND winner_surface_elo_after IS NOT DISTINCT FROM winner_surface_elo_before
+                AND loser_surface_elo_after IS NOT DISTINCT FROM loser_surface_elo_before
+            )
+        )
+);
+
+CREATE INDEX IF NOT EXISTS idx_match_elo_tour_surface
+    ON match_elo (tour, surface);
+
+COMMENT ON TABLE match_elo IS
+    'Chronological pre-match and post-match overall and surface Elo ratings per match (1:1 with matches).';
