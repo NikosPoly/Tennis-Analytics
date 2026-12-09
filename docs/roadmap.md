@@ -12,7 +12,7 @@ A milestone plan for **Tennis Analytics**: building from raw ATP match data in P
 
 ---
 
-## Milestones
+## v1 Milestones (`v1.0.0`) ✅
 
 ### Milestone 1 — Data Pipeline & PostgreSQL Foundation ✅ *(Complete)*
 - Raw ATP 2000–2026 download (`scripts/download_data.py`) and validation scripts (`scripts/validation/`).
@@ -72,9 +72,39 @@ A milestone plan for **Tennis Analytics**: building from raw ATP match data in P
 
 ---
 
-## Future / Stretch Ideas *(Post-v1)*
+## v2 Milestones *(Planned)*
 
-Kept intentionally out of v1 scope so the core milestones stay focused, while already supported by the schema design:
+Small tactical Streamlit UI/visual tweaks are tracked as GitHub Issues; larger v2 engineering, data, and modeling work is organized into the milestones below:
+
+### Milestone 6 — Codebase Audit, Refactor & Packaging Cleanup
+- **Branch:** `refactor/codebase-tidy`
+- **Goal:** Review repository layout across `src/`, `app/`, `scripts/`, `sql/`, `tests/`, `docs/`, and `notebooks/` before adding v2 features — drop dead or redundant files, deduplicate shared SQL/Python logic, and split or merge modules so each file has one clear responsibility.
+
+---
+
+### Milestone 7 — Full 2026 Season Data Refresh
+- **Branch:** `feat/full-2026-data`
+- **Goal:** Validate and integrate an up-to-date ATP match data source covering the full 2026 season (beyond the May 2026 archive snapshot), verify player/tournament ID consistency, and refresh PostgreSQL (`players`, `tournaments`, `matches`, `match_elo`) and retrained ML artifacts idempotently.
+
+---
+
+### Milestone 8 — Historical "Time-Machine" Predictor & Match Replay
+- **Branch:** `feat/historical-match-predictor`
+- **Goal:** Extend `tennis_analytics.prediction` and the Streamlit **Matchup Predictor** with two strictly leakage-free historical modes:
+  - **Hypothetical past matchups:** predict any pair of players on a chosen historical date using only Elo, rankings, age, rolling form/stats, and H2H known strictly *before* that date.
+  - **Real match replay & verification:** select an actual played match from PostgreSQL and compare pre-match ML vs. Blended Elo probabilities against the real winner and score, clearly badged by evaluation split (`train` / `val` / unseen `test`).
+
+---
+
+### Milestone 9 — Absence, Retirement & Comeback-Rust Features
+- **Branch:** `feat/injury-layoff-features`
+- **Goal:** Engineer strictly pre-match proxies for injury/illness absences directly from match history (e.g., prior-match retirement/walkover indicators, layoff following a retirement, finer layoff tiers, and comeback-rust match count after long absences), keeping only changes that improve validation log loss and Brier score.
+
+---
+
+## Future / Stretch Ideas *(Post-v2)*
+
+Kept intentionally out of v2 scope so each milestone stays focused, while already supported by the schema design:
 
 - **Historical & multi-tour expansion:** load pre-2000 ATP seasons (back to 1968) and WTA main-tour data (`--tour wta`).
 - **Graph & network analytics:** player-match network metrics (PageRank, era dominance, upset graphs).
