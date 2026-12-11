@@ -7,6 +7,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
+from components import fmt_elo, fmt_pct, pick_default_player_index
 from data import get_player_career_stats, get_player_elo_history
 from tennis_analytics.analytics import (
     format_hand,
@@ -17,26 +18,6 @@ from tennis_analytics.analytics import (
 from tennis_analytics.charts import build_player_elo_chart, build_serve_return_chart
 
 
-def _fmt_pct(val: object) -> str:
-    if val is None or pd.isna(val):
-        return "—"
-    return f"{float(val) * 100.0:.1f}%"
-
-
-def _fmt_elo(val: object) -> str:
-    if val is None or pd.isna(val):
-        return "—"
-    return f"{float(val):.1f}"
-
-
-def _default_player_index(directory: pd.DataFrame, preferred_names: tuple[str, ...]) -> int:
-    labels = directory["player_name"].tolist()
-    for name in preferred_names:
-        if name in labels:
-            return labels.index(name)
-    return 0
-
-
 def _format_surface_table(career_df: pd.DataFrame) -> pd.DataFrame:
     """Prepare a clean display DataFrame for career and per-surface statistics."""
     display = pd.DataFrame(
@@ -45,14 +26,14 @@ def _format_surface_table(career_df: pd.DataFrame) -> pd.DataFrame:
             "Matches": career_df["matches_played"].astype(int),
             "W": career_df["wins"].astype(int),
             "L": career_df["losses"].astype(int),
-            "Win %": career_df["win_pct"].map(_fmt_pct),
+            "Win %": career_df["win_pct"].map(fmt_pct),
             "Titles": career_df["titles"].astype(int),
             "Finals": career_df["finals_reached"].astype(int),
-            "1st Serve Won": career_df["first_serve_won_pct"].map(_fmt_pct),
-            "Service Pts Won": career_df["service_pts_won_pct"].map(_fmt_pct),
-            "Return Pts Won": career_df["return_pts_won_pct"].map(_fmt_pct),
-            "BP Saved": career_df["bp_saved_pct"].map(_fmt_pct),
-            "BP Converted": career_df["bp_converted_pct"].map(_fmt_pct),
+            "1st Serve Won": career_df["first_serve_won_pct"].map(fmt_pct),
+            "Service Pts Won": career_df["service_pts_won_pct"].map(fmt_pct),
+            "Return Pts Won": career_df["return_pts_won_pct"].map(fmt_pct),
+            "BP Saved": career_df["bp_saved_pct"].map(fmt_pct),
+            "BP Converted": career_df["bp_converted_pct"].map(fmt_pct),
         }
     )
     return display
@@ -74,7 +55,7 @@ def _format_match_log(history: pd.DataFrame) -> pd.DataFrame:
                 lambda v: "—" if pd.isna(v) else f"#{int(v)}"
             ),
             "Score": recent["score"].fillna(recent["completion_status"]),
-            "Elo After": recent["elo_after"].map(_fmt_elo),
+            "Elo After": recent["elo_after"].map(fmt_elo),
         }
     )
 
@@ -91,7 +72,7 @@ def render_player_explorer(
         return
 
     labels = directory["display_label"].tolist()
-    default_idx = _default_player_index(
+    default_idx = pick_default_player_index(
         directory, ("Jannik Sinner", "Novak Djokovic", "Carlos Alcaraz", "Rafael Nadal")
     )
 
@@ -155,7 +136,7 @@ def render_player_explorer(
     col1.metric(
         "Career Record",
         f"{int(all_row['wins'])}–{int(all_row['losses'])}",
-        delta=_fmt_pct(all_row["win_pct"]) + " win rate",
+        delta=fmt_pct(all_row["win_pct"]) + " win rate",
         delta_color="off",
         delta_arrow="off",
     )
@@ -168,14 +149,14 @@ def render_player_explorer(
     )
     col3.metric(
         elo_label,
-        _fmt_elo(player_row["current_elo"]),
+        fmt_elo(player_row["current_elo"]),
         delta=elo_note,
         delta_color="off",
         delta_arrow="off",
     )
     col4.metric(
         "Peak Overall Elo",
-        _fmt_elo(player_row["peak_elo"]),
+        fmt_elo(player_row["peak_elo"]),
         delta=peak_delta,
         delta_color="off",
         delta_arrow="off",

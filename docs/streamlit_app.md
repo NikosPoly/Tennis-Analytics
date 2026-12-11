@@ -24,6 +24,7 @@ All reusable SQL queries, formatting helpers, and Plotly chart builders live ins
 app/streamlit_app.py                  (wide layout, sidebar tour/dataset overview, tabs, DB checks)
         │
         ├──► app/data.py              (@st.cache_data DB loaders & @st.cache_resource ML loader)
+        ├──► app/components.py        (shared formatters, two-player Swap selector, inactive notices)
         └──► app/views/
                 ├── player_explorer.py
                 ├── head_to_head.py

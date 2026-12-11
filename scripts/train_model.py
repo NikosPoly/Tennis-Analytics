@@ -16,6 +16,7 @@ from tennis_analytics.prediction.features import (
     fetch_matches_for_features,
 )
 from tennis_analytics.prediction.modeling import (
+    DEFAULT_SPLIT_CONFIG,
     SplitConfig,
     TrainingRunResult,
     default_artifact_path,
@@ -82,14 +83,42 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--train-start",
         type=int,
-        default=2002,
-        help="First season included in model training after burn-in (default: 2002)",
+        default=DEFAULT_SPLIT_CONFIG.train_start,
+        help=(
+            "First season included in model training after burn-in "
+            f"(default: {DEFAULT_SPLIT_CONFIG.train_start})"
+        ),
     )
-    parser.add_argument("--train-end", type=int, default=2021, help="Last train season (default: 2021)")
-    parser.add_argument("--val-start", type=int, default=2022, help="First validation season (default: 2022)")
-    parser.add_argument("--val-end", type=int, default=2023, help="Last validation season (default: 2023)")
-    parser.add_argument("--test-start", type=int, default=2024, help="First test season (default: 2024)")
-    parser.add_argument("--test-end", type=int, default=2026, help="Last test season (default: 2026)")
+    parser.add_argument(
+        "--train-end",
+        type=int,
+        default=DEFAULT_SPLIT_CONFIG.train_end,
+        help=f"Last train season (default: {DEFAULT_SPLIT_CONFIG.train_end})",
+    )
+    parser.add_argument(
+        "--val-start",
+        type=int,
+        default=DEFAULT_SPLIT_CONFIG.val_start,
+        help=f"First validation season (default: {DEFAULT_SPLIT_CONFIG.val_start})",
+    )
+    parser.add_argument(
+        "--val-end",
+        type=int,
+        default=DEFAULT_SPLIT_CONFIG.val_end,
+        help=f"Last validation season (default: {DEFAULT_SPLIT_CONFIG.val_end})",
+    )
+    parser.add_argument(
+        "--test-start",
+        type=int,
+        default=DEFAULT_SPLIT_CONFIG.test_start,
+        help=f"First test season (default: {DEFAULT_SPLIT_CONFIG.test_start})",
+    )
+    parser.add_argument(
+        "--test-end",
+        type=int,
+        default=DEFAULT_SPLIT_CONFIG.test_end,
+        help=f"Last test season (default: {DEFAULT_SPLIT_CONFIG.test_end})",
+    )
     parser.add_argument(
         "--select-model",
         choices=("auto", "logistic_regression", "lightgbm"),

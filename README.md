@@ -88,7 +88,7 @@ streamlit run app/streamlit_app.py
 
 ### 8. Run tests
 
-Runs cleaning, Elo, feature-leakage, modeling, inference, analytics, and chart unit tests plus PostgreSQL integration tests when the database is up:
+Runs cleaning, loader, metrics, Elo, feature-leakage, modeling, inference, analytics, and chart unit tests plus PostgreSQL integration tests when the database is up:
 
 ```bash
 pytest -v
@@ -97,12 +97,9 @@ pytest -v
 ## Documentation
 
 - [Project Roadmap](docs/roadmap.md)
-- [Database Schema & Loading Architecture](docs/database_schema.md)
-- [SQL Analytics Views & Conventions](docs/sql_analytics.md)
-- [Chronological Elo & Surface Elo Ratings](docs/elo_ratings.md)
-- [Leakage-Free ML Match Predictor](docs/match_prediction.md)
+- [Data Validation, PostgreSQL Schema & SQL Analytics](docs/data_and_database.md)
+- [Chronological Elo & Leakage-Free ML Match Prediction](docs/modeling.md)
 - [Interactive Explorer & Matchup App (Streamlit)](docs/streamlit_app.md)
-- [Data Validation Findings](docs/data_validation.md)
 - [Design Decisions](docs/design_decisions.md)
 
 ## Data & License

@@ -5,11 +5,7 @@ from tennis_analytics.prediction.features import (
     ANTISYMMETRIC_FEATURE_COLUMNS,
     BASELINE_COLUMNS,
     CONTEXT_FEATURE_COLUMNS,
-    DEFAULT_FEATURE_CONFIG,
     METADATA_COLUMNS,
-    FeatureConfig,
-    PlayerPreMatchSnapshot,
-    PlayerStateTracker,
     build_feature_dataset,
     compute_pair_features,
     fetch_matches_for_features,
@@ -22,7 +18,6 @@ from tennis_analytics.prediction.inference import (
     PlayerProfile,
     load_inference_context,
     predict_match,
-    replay_player_state_tracker,
 )
 from tennis_analytics.prediction.modeling import (
     DEFAULT_MODELS_DIR,
@@ -39,6 +34,13 @@ from tennis_analytics.prediction.modeling import (
     save_model_artifact,
     split_dataset_by_season,
     train_and_evaluate_models,
+)
+from tennis_analytics.prediction.state import (
+    DEFAULT_FEATURE_CONFIG,
+    FeatureConfig,
+    PlayerPreMatchSnapshot,
+    PlayerStateTracker,
+    replay_player_state_tracker,
 )
 
 __all__ = [

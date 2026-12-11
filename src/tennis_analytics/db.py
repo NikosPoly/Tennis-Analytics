@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,6 +20,23 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ENV_PATH = PROJECT_ROOT / ".env"
 DEFAULT_SCHEMA_PATH = PROJECT_ROOT / "sql" / "schema.sql"
 DEFAULT_VIEWS_PATH = PROJECT_ROOT / "sql" / "views.sql"
+
+# Canonical round progression matching `sql/views.sql` (`v_match_details.round_order`).
+ROUND_ORDER: dict[str, int] = {
+    "ER": 10,
+    "R128": 20,
+    "R64": 30,
+    "R32": 40,
+    "R16": 50,
+    "RR": 55,
+    "QF": 60,
+    "SF": 70,
+    "BR": 80,
+    "F": 90,
+}
+UNKNOWN_ROUND_SORT_KEY = 10_000
+
+_SQL_COLUMN_REF_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +123,33 @@ def apply_views(
 ) -> None:
     """Execute the idempotent SQL analytics views file inside a transaction."""
     apply_sql_file(conn, views_path)
+
+
+def round_order_sql_case(
+    column: str = "m.round",
+    *,
+    unknown_value: int = UNKNOWN_ROUND_SORT_KEY,
+) -> str:
+    """Return a SQL CASE expression mapping round codes to canonical sort integers."""
+    if not _SQL_COLUMN_REF_RE.match(column):
+        raise ValueError(f"Invalid SQL column reference: {column!r}")
+    when_clauses = "\n".join(
+        f"    WHEN '{code}' THEN {order}" for code, order in ROUND_ORDER.items()
+    )
+    return f"CASE {column}\n{when_clauses}\n    ELSE {int(unknown_value)}\nEND"
+
+
+def query_dataframe(
+    conn: psycopg.Connection,
+    query: str,
+    params: Sequence[object] = (),
+) -> pd.DataFrame:
+    """Execute a read-only SQL query and return the results as a pandas DataFrame."""
+    with conn.cursor() as cur:
+        cur.execute(query, params)
+        rows = cur.fetchall()
+        columns = [desc.name for desc in cur.description] if cur.description else []
+    return pd.DataFrame(rows, columns=columns)
 
 
 def _column_to_python(series: pd.Series) -> list[object]:

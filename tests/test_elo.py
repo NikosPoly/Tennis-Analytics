@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import math
 import random
-from collections.abc import Iterator
 from datetime import date
 
 import pandas as pd
 import psycopg
 import pytest
 
-from tennis_analytics.db import apply_schema, get_connection
 from tennis_analytics.elo import (
     DEFAULT_ELO_CONFIG,
     MATCH_ELO_COLUMNS,
@@ -461,58 +459,16 @@ def test_metrics_are_symmetric_under_random_player_flip_and_evaluate_baselines()
 # =============================================================================
 
 
-@pytest.fixture(scope="module")
-def db_conn() -> Iterator[psycopg.Connection]:
-    """Open a PostgreSQL connection for Elo integration tests, or skip if DB is down."""
-    try:
-        conn = get_connection()
-    except (ValueError, psycopg.OperationalError) as exc:
-        pytest.skip(f"PostgreSQL unavailable for Elo integration tests: {exc}")
-
-    try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT to_regclass('public.matches')")
-            row = cur.fetchone()
-            if row is None or row[0] is None:
-                pytest.skip("Table `matches` does not exist; run scripts/load_db.py first.")
-            cur.execute("SELECT COUNT(*) FROM matches WHERE tour = 'atp'")
-            count_row = cur.fetchone()
-            if count_row is None or int(count_row[0]) == 0:
-                pytest.skip("No ATP matches loaded; run scripts/load_db.py first.")
-
-        apply_schema(conn)
-        yield conn
-    finally:
-        conn.close()
-
-
-def _has_full_atp_2000_2025(conn: psycopg.Connection) -> bool:
-    """Return True if loaded ATP data spans at least seasons 2000 through 2025."""
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT MIN(season), MAX(season), COUNT(DISTINCT season)
-            FROM tournaments
-            WHERE tour = 'atp'
-            """
-        )
-        row = cur.fetchone()
-    if row is None or row[0] is None:
-        return False
-    min_season, max_season, distinct_seasons = int(row[0]), int(row[1]), int(row[2])
-    return min_season <= 2000 and max_season >= 2025 and distinct_seasons >= 26
-
-
 def test_compute_and_load_elo_is_idempotent_and_matches_row_parity(
-    db_conn: psycopg.Connection,
+    pg_matches_conn: psycopg.Connection,
 ) -> None:
-    first = compute_and_load_elo(db_conn, tour="atp")
-    second = compute_and_load_elo(db_conn, tour="atp")
+    first = compute_and_load_elo(pg_matches_conn, tour="atp")
+    second = compute_and_load_elo(pg_matches_conn, tour="atp")
 
     assert second.rows_affected == 0
     assert first.matches_processed == second.matches_processed
 
-    with db_conn.cursor() as cur:
+    with pg_matches_conn.cursor() as cur:
         cur.execute("SELECT COUNT(*) FROM matches WHERE tour = 'atp'")
         matches_count = int(cur.fetchone()[0])
 
@@ -551,13 +507,11 @@ def test_compute_and_load_elo_is_idempotent_and_matches_row_parity(
 
 
 def test_atp_historical_elo_sanity_and_validation_baselines(
-    db_conn: psycopg.Connection,
+    pg_matches_conn: psycopg.Connection,
+    require_full_atp_2000_2025: None,
 ) -> None:
     """Spot-check ATP historical Elo invariants and baseline validation quality."""
-    if not _has_full_atp_2000_2025(db_conn):
-        pytest.skip("Full ATP 2000-2025 dataset not loaded.")
-
-    summary = compute_and_load_elo(db_conn, tour="atp")
+    summary = compute_and_load_elo(pg_matches_conn, tour="atp")
 
     # Check validation (2022-2023) baseline performance beats random guessing clearly,
     # and blended surface Elo improves both log loss and Brier score over overall Elo.
@@ -572,7 +526,7 @@ def test_atp_historical_elo_sanity_and_validation_baselines(
         by_model.loc["overall_elo", "brier_score"]
     )
 
-    with db_conn.cursor() as cur:
+    with pg_matches_conn.cursor() as cur:
         # Big Three peak overall Elo should sit comfortably above 2200.
         cur.execute(
             """

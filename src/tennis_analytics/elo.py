@@ -31,7 +31,20 @@ import pandas as pd
 import psycopg
 
 from tennis_analytics.cleaning import normalize_tour
-from tennis_analytics.db import DEFAULT_SCHEMA_PATH, apply_schema, upsert_dataframe
+from tennis_analytics.db import (
+    DEFAULT_SCHEMA_PATH,
+    ROUND_ORDER,
+    UNKNOWN_ROUND_SORT_KEY,
+    apply_schema,
+    query_dataframe,
+    round_order_sql_case,
+    upsert_dataframe,
+)
+from tennis_analytics.metrics import (
+    binary_accuracy,
+    binary_brier_score,
+    binary_log_loss,
+)
 
 MATCH_ELO_COLUMNS: tuple[str, ...] = (
     "match_uid",
@@ -66,22 +79,7 @@ REQUIRED_MATCH_COLUMNS: tuple[str, ...] = (
     "loser_id",
 )
 
-# Canonical round progression matching `sql/views.sql` (`v_match_details.round_order`).
-ROUND_ORDER: dict[str, int] = {
-    "ER": 10,
-    "R128": 20,
-    "R64": 30,
-    "R32": 40,
-    "R16": 50,
-    "RR": 55,
-    "QF": 60,
-    "SF": 70,
-    "BR": 80,
-    "F": 90,
-}
-
-_UNKNOWN_ROUND_SORT_KEY = 10_000
-_PROB_EPS = 1e-15
+_UNKNOWN_ROUND_SORT_KEY = UNKNOWN_ROUND_SORT_KEY
 
 DEFAULT_UPDATE_STATUSES: tuple[str, ...] = ("completed", "retired")
 
@@ -488,74 +486,6 @@ def compute_elo(
     )
 
 
-def binary_log_loss(
-    y_true: Sequence[int] | pd.Series,
-    y_prob: Sequence[float] | pd.Series,
-    *,
-    eps: float = _PROB_EPS,
-) -> float:
-    """Compute mean binary cross-entropy (log loss) with safe probability clipping."""
-    targets = list(y_true)
-    probs = list(y_prob)
-    if len(targets) != len(probs):
-        raise ValueError("y_true and y_prob must have identical length.")
-    if not targets:
-        raise ValueError("Cannot compute log loss on an empty sequence.")
-
-    total = 0.0
-    for y, p in zip(targets, probs, strict=True):
-        if y not in (0, 1):
-            raise ValueError(f"y_true values must be 0 or 1, got {y!r}.")
-        p_clipped = min(max(float(p), eps), 1.0 - eps)
-        total += -math.log(p_clipped) if y == 1 else -math.log(1.0 - p_clipped)
-    return total / len(targets)
-
-
-def binary_brier_score(
-    y_true: Sequence[int] | pd.Series,
-    y_prob: Sequence[float] | pd.Series,
-) -> float:
-    """Compute mean Brier score `mean((y_prob - y_true) ** 2)`."""
-    targets = list(y_true)
-    probs = list(y_prob)
-    if len(targets) != len(probs):
-        raise ValueError("y_true and y_prob must have identical length.")
-    if not targets:
-        raise ValueError("Cannot compute Brier score on an empty sequence.")
-
-    total = 0.0
-    for y, p in zip(targets, probs, strict=True):
-        if y not in (0, 1):
-            raise ValueError(f"y_true values must be 0 or 1, got {y!r}.")
-        diff = float(p) - float(y)
-        total += diff * diff
-    return total / len(targets)
-
-
-def binary_accuracy(
-    y_true: Sequence[int] | pd.Series,
-    y_prob: Sequence[float] | pd.Series,
-) -> float:
-    """Compute symmetric accuracy, crediting exact 0.5 ties as 0.5."""
-    targets = list(y_true)
-    probs = list(y_prob)
-    if len(targets) != len(probs):
-        raise ValueError("y_true and y_prob must have identical length.")
-    if not targets:
-        raise ValueError("Cannot compute accuracy on an empty sequence.")
-
-    correct = 0.0
-    for y, p in zip(targets, probs, strict=True):
-        if y not in (0, 1):
-            raise ValueError(f"y_true values must be 0 or 1, got {y!r}.")
-        p_val = float(p)
-        if p_val == 0.5:
-            correct += 0.5
-        elif (p_val > 0.5 and y == 1) or (p_val < 0.5 and y == 0):
-            correct += 1.0
-    return correct / len(targets)
-
-
 def evaluate_elo_baselines(
     matches_with_elo: pd.DataFrame,
     *,
@@ -700,7 +630,7 @@ class EloRunSummary:
     dry_run: bool = False
 
 
-_FETCH_MATCHES_SQL = """
+_FETCH_MATCHES_SQL = f"""
 SELECT
     m.match_uid,
     m.tour,
@@ -732,19 +662,7 @@ WHERE m.tour = %s
 ORDER BY
     t.tourney_date,
     m.tourney_id,
-    CASE m.round
-        WHEN 'ER'   THEN 10
-        WHEN 'R128' THEN 20
-        WHEN 'R64'  THEN 30
-        WHEN 'R32'  THEN 40
-        WHEN 'R16'  THEN 50
-        WHEN 'RR'   THEN 55
-        WHEN 'QF'   THEN 60
-        WHEN 'SF'   THEN 70
-        WHEN 'BR'   THEN 80
-        WHEN 'F'    THEN 90
-        ELSE 10000
-    END,
+    {round_order_sql_case("m.round")},
     m.match_num
 """
 
@@ -755,11 +673,7 @@ def fetch_matches_for_elo(
 ) -> pd.DataFrame:
     """Fetch matches for `tour` from PostgreSQL in canonical chronological order."""
     normalized_tour = normalize_tour(tour)
-    with conn.cursor() as cur:
-        cur.execute(_FETCH_MATCHES_SQL, (normalized_tour,))
-        rows = cur.fetchall()
-        columns = [desc[0] for desc in cur.description or ()]
-    return pd.DataFrame(rows, columns=columns)
+    return query_dataframe(conn, _FETCH_MATCHES_SQL, (normalized_tour,))
 
 
 def load_match_elo(

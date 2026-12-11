@@ -2,26 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-
 import psycopg
 from psycopg import sql
-import pytest
 
-from tennis_analytics.db import apply_views, get_connection
-
-EXPECTED_ROUND_ORDER: dict[str, int] = {
-    "ER": 10,
-    "R128": 20,
-    "R64": 30,
-    "R32": 40,
-    "R16": 50,
-    "RR": 55,
-    "QF": 60,
-    "SF": 70,
-    "BR": 80,
-    "F": 90,
-}
+from tennis_analytics.db import ROUND_ORDER, apply_views
 
 RATE_COLUMNS: tuple[str, ...] = (
     "win_pct",
@@ -39,53 +23,11 @@ RATE_COLUMNS: tuple[str, ...] = (
 )
 
 
-@pytest.fixture(scope="module")
-def db_conn() -> Iterator[psycopg.Connection]:
-    """Open a PostgreSQL connection for view tests, or skip if DB is unavailable."""
-    try:
-        conn = get_connection()
-    except (ValueError, psycopg.OperationalError) as exc:
-        pytest.skip(f"PostgreSQL unavailable for view integration tests: {exc}")
+def test_apply_views_is_idempotent(pg_views_conn: psycopg.Connection) -> None:
+    apply_views(pg_views_conn)
+    apply_views(pg_views_conn)
 
-    try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT to_regclass('public.matches')")
-            row = cur.fetchone()
-            if row is None or row[0] is None:
-                pytest.skip("Table `matches` does not exist; run scripts/load_db.py first.")
-            cur.execute("SELECT COUNT(*) FROM matches")
-            count_row = cur.fetchone()
-            if count_row is None or int(count_row[0]) == 0:
-                pytest.skip("Table `matches` is empty; run scripts/load_db.py first.")
-
-        apply_views(conn)
-        yield conn
-    finally:
-        conn.close()
-
-
-def _has_full_atp_2000_2025(conn: psycopg.Connection) -> bool:
-    """Return True if the loaded ATP dataset spans at least seasons 2000 through 2025."""
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT MIN(season), MAX(season), COUNT(DISTINCT season)
-            FROM tournaments
-            WHERE tour = 'atp'
-            """
-        )
-        row = cur.fetchone()
-    if row is None or row[0] is None:
-        return False
-    min_season, max_season, distinct_seasons = int(row[0]), int(row[1]), int(row[2])
-    return min_season <= 2000 and max_season >= 2025 and distinct_seasons >= 26
-
-
-def test_apply_views_is_idempotent(db_conn: psycopg.Connection) -> None:
-    apply_views(db_conn)
-    apply_views(db_conn)
-
-    with db_conn.cursor() as cur:
+    with pg_views_conn.cursor() as cur:
         cur.execute(
             """
             SELECT table_name
@@ -101,9 +43,9 @@ def test_apply_views_is_idempotent(db_conn: psycopg.Connection) -> None:
 
 
 def test_v_match_details_row_count_round_order_and_upset_flag(
-    db_conn: psycopg.Connection,
+    pg_views_conn: psycopg.Connection,
 ) -> None:
-    with db_conn.cursor() as cur:
+    with pg_views_conn.cursor() as cur:
         cur.execute("SELECT COUNT(*) FROM matches")
         matches_count = int(cur.fetchone()[0])
 
@@ -131,7 +73,7 @@ def test_v_match_details_row_count_round_order_and_upset_flag(
         )
         observed_map = {str(r): int(order) for r, order in cur.fetchall()}
         for round_code, round_order in observed_map.items():
-            assert EXPECTED_ROUND_ORDER[round_code] == round_order
+            assert ROUND_ORDER[round_code] == round_order
 
         # Verify is_upset matches match-time rank comparison and NULL semantics.
         cur.execute(
@@ -152,9 +94,9 @@ def test_v_match_details_row_count_round_order_and_upset_flag(
 
 
 def test_v_player_career_stats_integrity_and_rate_bounds(
-    db_conn: psycopg.Connection,
+    pg_views_conn: psycopg.Connection,
 ) -> None:
-    with db_conn.cursor() as cur:
+    with pg_views_conn.cursor() as cur:
         # No NULL surfaces and no duplicate (tour, player_id, surface) keys.
         cur.execute("SELECT COUNT(*) FROM v_player_career_stats WHERE surface IS NULL")
         assert int(cur.fetchone()[0]) == 0
@@ -253,9 +195,9 @@ def test_v_player_career_stats_integrity_and_rate_bounds(
 
 
 def test_v_head_to_head_canonical_pairs_and_totals(
-    db_conn: psycopg.Connection,
+    pg_views_conn: psycopg.Connection,
 ) -> None:
-    with db_conn.cursor() as cur:
+    with pg_views_conn.cursor() as cur:
         # Canonical ordering (player_a_id < player_b_id) and uniqueness.
         cur.execute(
             """
@@ -335,13 +277,11 @@ def test_v_head_to_head_canonical_pairs_and_totals(
 
 
 def test_known_retired_atp_career_and_rivalry_benchmarks(
-    db_conn: psycopg.Connection,
+    pg_views_conn: psycopg.Connection,
+    require_full_atp_2000_2025: None,
 ) -> None:
     """Spot-check fixed historical ATP records for retired legends (2000-2025+)."""
-    if not _has_full_atp_2000_2025(db_conn):
-        pytest.skip("Full ATP 2000-2025 dataset not loaded.")
-
-    with db_conn.cursor() as cur:
+    with pg_views_conn.cursor() as cur:
         cur.execute(
             """
             SELECT player_name, wins, losses, titles

@@ -10,6 +10,7 @@ import psycopg
 import streamlit as st
 
 from data import get_available_tours, get_player_directory, get_tour_overview
+from tennis_analytics.analytics import TourOverview
 from views.head_to_head import render_head_to_head
 from views.matchup_predictor import render_matchup_predictor
 from views.player_explorer import render_player_explorer
@@ -22,7 +23,7 @@ st.set_page_config(
 )
 
 
-def _render_sidebar() -> tuple[str, object]:
+def _render_sidebar() -> tuple[str, TourOverview]:
     """Render sidebar controls and dataset status; return (selected_tour, overview)."""
     with st.sidebar:
         st.title("🎾 Tennis Analytics")

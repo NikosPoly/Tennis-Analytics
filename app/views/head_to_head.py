@@ -7,42 +7,19 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
+from components import (
+    fmt_elo,
+    fmt_pct,
+    format_inactive_player_notes,
+    render_player_pair_selector,
+)
 from data import (
     get_head_to_head_matches,
     get_head_to_head_summary,
     get_player_elo_history,
 )
-from tennis_analytics.analytics import (
-    format_month_year,
-    format_tourney_level,
-    is_player_inactive,
-)
+from tennis_analytics.analytics import format_tourney_level
 from tennis_analytics.charts import build_h2h_elo_chart
-
-
-def _fmt_pct(val: object) -> str:
-    if val is None or pd.isna(val):
-        return "—"
-    return f"{float(val) * 100.0:.1f}%"
-
-
-def _fmt_elo(val: object) -> str:
-    if val is None or pd.isna(val):
-        return "—"
-    return f"{float(val):.1f}"
-
-
-def _pick_default_label(
-    directory: pd.DataFrame,
-    preferred_names: tuple[str, ...],
-    fallback_idx: int,
-) -> str:
-    names = directory["player_name"].tolist()
-    labels = directory["display_label"].tolist()
-    for name in preferred_names:
-        if name in names:
-            return labels[names.index(name)]
-    return labels[min(fallback_idx, len(labels) - 1)]
 
 
 def _format_h2h_table(
@@ -56,7 +33,7 @@ def _format_h2h_table(
             "Matches": summary_df["matches_played"].astype(int),
             f"{player_a_name} Wins": summary_df["player_a_wins"].astype(int),
             f"{player_b_name} Wins": summary_df["player_b_wins"].astype(int),
-            f"{player_a_name} Win %": summary_df["player_a_win_pct"].map(_fmt_pct),
+            f"{player_a_name} Win %": summary_df["player_a_win_pct"].map(fmt_pct),
             "Finals": summary_df["finals_played"].astype(int),
             f"{player_a_name} Finals": summary_df["player_a_finals_wins"].astype(int),
             f"{player_b_name} Finals": summary_df["player_b_finals_wins"].astype(int),
@@ -81,8 +58,8 @@ def _format_h2h_match_log(
             "Winner": recent["winner_name"].fillna("Unknown"),
             "Score": recent["score"].fillna(recent["completion_status"]),
             "Status": recent["completion_status"],
-            f"{player_a_name} Elo": recent["player_a_elo_before"].map(_fmt_elo),
-            f"{player_b_name} Elo": recent["player_b_elo_before"].map(_fmt_elo),
+            f"{player_a_name} Elo": recent["player_a_elo_before"].map(fmt_elo),
+            f"{player_b_name} Elo": recent["player_b_elo_before"].map(fmt_elo),
             "Upset": recent["is_upset"].map(
                 lambda v: "—" if pd.isna(v) else ("Yes" if bool(v) else "No")
             ),
@@ -101,44 +78,16 @@ def render_head_to_head(
         st.info("At least two players are required for Head-to-Head exploration.")
         return
 
-    labels = directory["display_label"].tolist()
-    key_a = f"h2h_player_a_{tour}"
-    key_b = f"h2h_player_b_{tour}"
-
-    if key_a not in st.session_state or st.session_state[key_a] not in labels:
-        st.session_state[key_a] = _pick_default_label(
-            directory, ("Rafael Nadal", "Jannik Sinner"), 0
-        )
-    if key_b not in st.session_state or st.session_state[key_b] not in labels:
-        st.session_state[key_b] = _pick_default_label(
-            directory, ("Novak Djokovic", "Carlos Alcaraz"), 1
-        )
-
-    def _swap_players() -> None:
-        st.session_state[key_a], st.session_state[key_b] = (
-            st.session_state[key_b],
-            st.session_state[key_a],
-        )
-
-    col_a, col_swap, col_b = st.columns([5, 1.3, 5], vertical_alignment="bottom")
-    with col_a:
-        label_a = st.selectbox("Player A", options=labels, key=key_a)
-    with col_swap:
-        st.button(
-            "⇄ Swap",
-            on_click=_swap_players,
-            width="stretch",
-            key=f"h2h_swap_{tour}",
-        )
-    with col_b:
-        label_b = st.selectbox("Player B", options=labels, key=key_b)
-
-    row_a = directory[directory["display_label"] == label_a].iloc[0]
-    row_b = directory[directory["display_label"] == label_b].iloc[0]
-    pid_a = int(row_a["player_id"])
-    pid_b = int(row_b["player_id"])
-    name_a = str(row_a["player_name"] or label_a)
-    name_b = str(row_b["player_name"] or label_b)
+    pair = render_player_pair_selector(
+        directory,
+        tour=tour,
+        key_prefix="h2h",
+        default_a=("Rafael Nadal", "Jannik Sinner"),
+        default_b=("Novak Djokovic", "Carlos Alcaraz"),
+    )
+    row_a, row_b = pair.row_a, pair.row_b
+    pid_a, pid_b = pair.pid_a, pair.pid_b
+    name_a, name_b = pair.name_a, pair.name_b
 
     if pid_a == pid_b:
         st.info("Select two different players to compare their head-to-head rivalry.")
@@ -190,7 +139,7 @@ def render_head_to_head(
     )
     k3.metric(
         "Latest Overall Elo",
-        f"{_fmt_elo(elo_a)} vs {_fmt_elo(elo_b)}",
+        f"{fmt_elo(elo_a)} vs {fmt_elo(elo_b)}",
         delta=elo_gap,
         delta_color="off",
         delta_arrow="off",
@@ -203,15 +152,11 @@ def render_head_to_head(
         delta_arrow="off",
     )
 
-    inactive_notes: list[str] = []
-    if is_player_inactive(row_a["last_match_date"], latest_tourney_date):
-        inactive_notes.append(
-            f"**{name_a}** (last tour match: {format_month_year(row_a['last_match_date'])})"
-        )
-    if is_player_inactive(row_b["last_match_date"], latest_tourney_date):
-        inactive_notes.append(
-            f"**{name_b}** (last tour match: {format_month_year(row_b['last_match_date'])})"
-        )
+    inactive_notes = format_inactive_player_notes(
+        (name_a, row_a["last_match_date"]),
+        (name_b, row_b["last_match_date"]),
+        reference_date=latest_tourney_date,
+    )
     if inactive_notes:
         st.caption(
             "Inactive / retired notice: "
