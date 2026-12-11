@@ -5,9 +5,15 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+import psycopg
 import pytest
 
-from tennis_analytics.loader import discover_match_files, load_tour, prepare_tour_data
+from tennis_analytics.loader import (
+    discover_match_files,
+    load_prepared_data,
+    load_tour,
+    prepare_tour_data,
+)
 
 
 def _write_csv(path: Path, rows: list[dict[str, object]]) -> None:
@@ -189,3 +195,197 @@ def test_prepare_tour_data_and_dry_run_load_tour(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="conn is required"):
         load_tour(conn=None, raw_dir=tmp_path, tour="atp", dry_run=False)
+
+
+def _sample_tml_row(
+    *,
+    tourney_id: str,
+    tourney_date: int,
+    match_num: int,
+    winner_id: str,
+    winner_name: str,
+    loser_id: str,
+    loser_name: str,
+    tourney_level: str = "250",
+) -> dict[str, object]:
+    row = _sample_match_row(
+        tourney_id=tourney_id,
+        tourney_date=tourney_date,
+        match_num=match_num,
+    )
+    row["tourney_level"] = tourney_level
+    row["indoor"] = "O"
+    row["winner_id"] = winner_id
+    row["winner_name"] = winner_name
+    row["loser_id"] = loser_id
+    row["loser_name"] = loser_name
+    return row
+
+
+def test_prepare_tour_data_with_tml_override_and_active_disambiguation(tmp_path: Path) -> None:
+    atp_dir = tmp_path / "atp"
+    tml_dir = tmp_path / "tml"
+
+    # Duplicate Sackmann rows for Player One (only 1001 is active in 2025 matches).
+    players = _sample_player_rows() + [
+        {
+            "player_id": 9999,
+            "name_first": "Player",
+            "name_last": "One",
+            "hand": "R",
+            "dob": "19980510",
+            "ioc": "ESP",
+            "height": 188,
+            "wikidata_id": None,
+        }
+    ]
+    _write_csv(atp_dir / "atp_players.csv", players)
+    _write_csv(
+        atp_dir / "atp_matches_2025.csv",
+        [_sample_match_row(tourney_id="2025-001", tourney_date=20250110, match_num=1)],
+    )
+    # Stale partial Sackmann 2026 file that should be completely overridden by TML 2026.
+    _write_csv(
+        atp_dir / "atp_matches_2026.csv",
+        [_sample_match_row(tourney_id="2026-0339", tourney_date=20260104, match_num=99)],
+    )
+    _write_csv(
+        tml_dir / "2026.csv",
+        [
+            _sample_tml_row(
+                tourney_id="2026-339",
+                tourney_date=20260104,
+                match_num=1,
+                winner_id="P001",
+                winner_name="Player One",
+                loser_id="NEW1",
+                loser_name="Brand New",
+                tourney_level="250",
+            ),
+            _sample_tml_row(
+                tourney_id="2026-339",
+                tourney_date=20260106,
+                match_num=2,
+                winner_id="P001",
+                winner_name="Player One",
+                loser_id="P002",
+                loser_name="Player Two",
+                tourney_level="250",
+            ),
+        ],
+    )
+
+    prepared = prepare_tour_data(tmp_path, tour="atp", tml_years=(2026,))
+    assert len(prepared.match_files) == 2
+    assert [p.name for p in prepared.tml_files] == ["2026.csv"]
+    assert prepared.tml_synthetic_players == 1
+    assert len(prepared.players) == 4  # 3 Sackmann + 1 synthesized debutant
+    # Sackmann 2026-0339 was excluded; TML 2026-339 normalized to level 'A' and single start date.
+    assert set(prepared.tournaments["tourney_id"].tolist()) == {"2025-001", "2026-339"}
+    t26 = prepared.tournaments.loc[prepared.tournaments["tourney_id"] == "2026-339"].iloc[0]
+    assert t26["tourney_level"] == "A"
+    assert str(t26["tourney_date"]) == "2026-01-04"
+    # Active match count from 2025 disambiguates Player One to 1001 (not 9999).
+    m26 = prepared.matches.loc[prepared.matches["tourney_id"] == "2026-339"]
+    assert (m26["winner_id"] == 1001).all()
+
+    # Even when loading ONLY 2026, historical Sackmann 2025 still disambiguates Player One -> 1001.
+    prepared_2026_only = prepare_tour_data(
+        tmp_path,
+        tour="atp",
+        start_year=2026,
+        end_year=2026,
+        tml_years=(2026,),
+    )
+    assert (prepared_2026_only.matches["winner_id"] == 1001).all()
+
+    # Validation guardrails.
+    with pytest.raises(ValueError, match="tour='atp' only"):
+        prepare_tour_data(tmp_path, tour="wta", tml_years=(2026,))
+    with pytest.raises(ValueError, match="tml_years must be provided"):
+        prepare_tour_data(tmp_path, tour="atp", tml_dir=tml_dir)
+    with pytest.raises(ValueError, match="earlier than start_year"):
+        prepare_tour_data(tmp_path, tour="atp", start_year=2027, tml_years=(2026,))
+    with pytest.raises(FileNotFoundError, match="TML match CSV not found"):
+        prepare_tour_data(tmp_path, tour="atp", tml_years=(2027,))
+    with pytest.raises(ValueError, match="not present in prepared data"):
+        load_tour(
+            conn=None,
+            raw_dir=tmp_path,
+            tour="atp",
+            start_year=2026,
+            end_year=2026,
+            tml_years=(2026,),
+            replace_seasons=(2025,),
+            dry_run=True,
+        )
+
+
+def test_load_prepared_data_replace_seasons_is_atomic_and_idempotent(
+    pg_conn: psycopg.Connection,
+    tmp_path: Path,
+) -> None:
+    """Verify replace_seasons prunes stale matches/tournaments and is 0-write on re-run."""
+    test_tour = "_test_replace"
+    tour_dir = tmp_path / test_tour
+    _write_csv(tour_dir / f"{test_tour}_players.csv", _sample_player_rows())
+    _write_csv(
+        tour_dir / f"{test_tour}_matches_2025.csv",
+        [_sample_match_row(tourney_id="2025-001", tourney_date=20250110, match_num=1)],
+    )
+    _write_csv(
+        tour_dir / f"{test_tour}_matches_2026.csv",
+        [
+            _sample_match_row(tourney_id="2026-0339", tourney_date=20260104, match_num=400),
+            _sample_match_row(tourney_id="2026-0339", tourney_date=20260104, match_num=399),
+        ],
+    )
+    initial = prepare_tour_data(tmp_path, tour=test_tour)
+
+    # Replacement 2026 batch uses a different tourney_id (`2026-339`) and match_num (`1`).
+    _write_csv(
+        tour_dir / f"{test_tour}_matches_2026.csv",
+        [
+            _sample_match_row(tourney_id="2026-339", tourney_date=20260104, match_num=1),
+        ],
+    )
+    refreshed = prepare_tour_data(tmp_path, tour=test_tour)
+
+    with pg_conn.transaction(force_rollback=True):
+        load_prepared_data(pg_conn, initial, ensure_schema=False)
+
+        first_replace = load_prepared_data(
+            pg_conn,
+            refreshed,
+            ensure_schema=False,
+            replace_seasons=(2026,),
+        )
+        assert first_replace.matches_deleted == 2
+        assert first_replace.tournaments_deleted == 1
+        assert first_replace.matches_affected == 1
+
+        # Re-running with identical data must be strictly 0-write idempotent.
+        second_replace = load_prepared_data(
+            pg_conn,
+            refreshed,
+            ensure_schema=False,
+            replace_seasons=(2026,),
+        )
+        assert second_replace.players_affected == 0
+        assert second_replace.tournaments_affected == 0
+        assert second_replace.matches_affected == 0
+        assert second_replace.matches_deleted == 0
+        assert second_replace.tournaments_deleted == 0
+
+        # Confirm 2025 remained intact and only the new 2026 match/tournament exist.
+        with pg_conn.cursor() as cur:
+            cur.execute(
+                "SELECT tourney_id, match_num FROM matches WHERE tour = %s ORDER BY tourney_id, match_num",
+                (test_tour,),
+            )
+            assert cur.fetchall() == [("2025-001", 1), ("2026-339", 1)]
+            cur.execute(
+                "SELECT tourney_id FROM tournaments WHERE tour = %s ORDER BY tourney_id",
+                (test_tour,),
+            )
+            assert cur.fetchall() == [("2025-001",), ("2026-339",)]

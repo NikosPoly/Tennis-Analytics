@@ -1,6 +1,6 @@
 # Data Validation, PostgreSQL Schema & SQL Analytics
 
-Reference documentation for the data layer: raw CSV validation findings (`scripts/validation/`), pure DataFrame cleaning (`src/tennis_analytics/cleaning.py`), idempotent bulk loading (`src/tennis_analytics/db.py`, `src/tennis_analytics/loader.py`, `scripts/load_db.py`), PostgreSQL schema (`sql/schema.sql`), and SQL analytics views (`sql/views.sql`, `scripts/apply_views.py`, `notebooks/01_eda_atp_overview.ipynb`).
+Reference documentation for the data layer: raw CSV validation findings (`scripts/validation/`), TML hybrid adapter (`src/tennis_analytics/tml.py`), pure DataFrame cleaning (`src/tennis_analytics/cleaning.py`), idempotent bulk loading (`src/tennis_analytics/db.py`, `src/tennis_analytics/loader.py`, `scripts/load_db.py`), PostgreSQL schema (`sql/schema.sql`), and SQL analytics views (`sql/views.sql`, `scripts/apply_views.py`, `notebooks/01_eda_atp_overview.ipynb`).
 
 ---
 
@@ -27,6 +27,12 @@ Validated with `scripts/validation/validate_matches.py` and `scripts/validation/
 - **Quirks:** `hand` includes `'U'` (48,620), `'R'` (16,678), `'L'` (1,585), `'A'` (13 ambidextrous), and `NULL` (16); `102` `dob` strings are partial year-only dates (e.g. `18890000`); `8` heights fall outside `140–230` cm (corrupt/wrong-unit entries).
 - **Canonical source:** `atp_players.csv` is strictly at least as complete as match-row snapshots and holds the latest official `name`, `hand`, `height`, and `ioc`.
 
+### Full 2026 Season Refresh via TennisMyLife (`data/raw/tml/2026.csv`)
+Because `tennis-sackmann-archive` froze after Roland Garros (`2026-05-25`, `1,449` rows, `0/127` Roland Garros serve stats), Milestone 7 integrated the complete 2026 season (`2026-01-02` United Cup through `2026-11-29` Davis Cup Finals) from TennisMyLife (`stats.tennismylife.org`, validated via `scripts/validation/validate_tml.py`):
+- **Coverage & quality (`2,830` matches, `126` tournaments):** `98.1%` serve stats (`2,775/2,830`, including `124/127` Roland Garros and `162/197` Davis Cup), `0` missing surfaces, `0` duplicate keys, `1` missing Davis Cup `round` filled as `'RR'`, and `1` serve-math anomaly (`atp:2026-M-DC-2026-FLS-M-GBR-GER-01:2`, flagged via `has_stat_anomaly = TRUE`).
+- **Overlap verification vs. Sackmann (`2025` & Jan–May `2026`):** `100%` winner agreement (`1,144/1,144` in `2025`, `516/516` in `2026`) and `100%` `2026` agreement on `surface`, normalized `tourney_level`, `best_of`, and ATP rankings.
+- **Normalization & player ID cross-walk (`src/tennis_analytics/tml.py`):** Maps TML `tourney_level` `250`/`500` → `A`, collapses exact per-match `tourney_date` to per-tournament `MIN(tourney_date)` (`92` tournaments), and deterministically maps all `407` TML 2026 players to Sackmann integer `player_id`s (`390` compact-name, `1` token-order, `7` guarded IOC+DOB subset-name, `5` IOC-checked spelling overrides, `11` Sackmann duplicate IDs disambiguated via historical match count/DOB, and `4` deterministic `blake2b` synthetic debutant IDs in `[900_000_000, 999_999_999]` with `0` collisions and `0` missing FKs).
+
 ---
 
 ## 2. PostgreSQL Schema (`sql/schema.sql`)
@@ -38,7 +44,7 @@ tournaments (tour, tourney_id) ◄───────────┘
 ```
 
 - **Multi-tour & defensive:** Every natural key includes lowercase `tour` (`'atp'`, future `'wta'`). Categorical columns (`surface`, `tourney_level`, `round`, `hand`, `entry`, `completion_status`) use `TEXT` instead of rigid SQL `ENUM`s, and non-essential columns remain nullable with universal `CHECK` constraints so pre-2000 ATP or WTA loads without schema migrations.
-- **v1 loaded row counts (`ATP 2000–2026`):** `players`: **66,912** · `tournaments`: **3,757** · `matches`: **79,299** (`76,481` completed, `2,364` retired, `423` walkover, `20` default, `11` abandoned; `4` `has_stat_anomaly`) · `match_elo`: **79,299** (`78,845` rated, `454` skipped, `53` `surface IS NULL`).
+- **Current loaded row counts (`ATP 2000–2025` Sackmann + full `2026` TML):** `players`: **66,916** (`+4` synthetic 2026 debutants) · `tournaments`: **3,815** · `matches`: **80,680** (`77,820` completed, `2,397` retired, `431` walkover, `21` default, `11` abandoned; `5` `has_stat_anomaly`) · `match_elo`: **80,680** (`80,217` rated, `463` skipped, `53` `surface IS NULL`).
 
 ### `players` — PK `(tour, player_id)`
 Canonical static/latest metadata from `<tour>_players.csv` (`name_first`, `name_last`, `hand`, `birth_date`, `birth_year`, `ioc`, `height_cm`, `wikidata_id`). Constraints enforce lowercase non-empty `tour`, `birth_year BETWEEN 1800 AND 2100`, `birth_date`–`birth_year` agreement, and `height_cm BETWEEN 140 AND 230`. Indexed on `(tour, name_last)`.
@@ -68,13 +74,16 @@ All transformations in `src/tennis_analytics/cleaning.py` are pure DataFrame fun
 6. Never store missing values as `0`: null `minutes <= 0` and null all 18 serve/BP stats for walkovers and rows where both `w_svpt == 0` and `l_svpt == 0` (preserving valid early retirements where only one player never served).
 7. Flag serve/BP arithmetic inconsistencies via `has_stat_anomaly = TRUE` without dropping rows.
 
-### Shared DB Helpers (`db.py`) & `COPY` Staging Upsert
+### Shared DB Helpers (`db.py`), `COPY` Staging Upsert & Season Replacement
 `src/tennis_analytics/db.py` centralizes `.env` config (`DatabaseConfig`), `get_connection()`, `apply_schema()`, `apply_views()`, `query_dataframe()`, canonical `ROUND_ORDER` / `round_order_sql_case()`, and `upsert_dataframe()`. Both CSV ingestion (`loader.py`) and Elo persistence (`elo.py`) stream native Python tuples via PostgreSQL `COPY` into `CREATE TEMP TABLE _stage_<table> ... ON COMMIT DROP` and run a set-based `INSERT ... ON CONFLICT DO UPDATE ... WHERE (...) IS DISTINCT FROM (...)` inside one atomic transaction (`0` rows modified on unchanged re-runs).
 
+When replacing a season across upstream sources whose `tourney_id` zero-padding or `match_num` conventions differ (e.g. Sackmann partial `2026` → TML full `2026`), `load_db.py --tml-years 2026 --replace-seasons 2026` atomically prunes stale `matches` in those `(tour, season)` rows not present in the new batch (cascading to `match_elo`) and removes orphaned `tournaments` with zero remaining matches — remaining strictly `0`-write idempotent on re-runs.
+
 ```bash
-python scripts/load_db.py --dry-run   # clean & validate without writing to DB
-python scripts/load_db.py             # apply schema and bulk-upsert all downloaded ATP seasons
-python scripts/apply_views.py         # apply idempotent SQL analytics views
+python scripts/validation/validate_tml.py data/raw/tml/2026.csv              # audit TML normalization & player cross-walk
+python scripts/load_db.py --tml-years 2026 --replace-seasons 2026 --dry-run  # preview full 2000-2026 hybrid load
+python scripts/load_db.py --tml-years 2026 --replace-seasons 2026            # load Sackmann 2000-2025 + TML 2026 atomically
+python scripts/apply_views.py                                                # apply idempotent SQL analytics views
 ```
 
 ---
@@ -83,11 +92,11 @@ python scripts/apply_views.py         # apply idempotent SQL analytics views
 
 All views use `CREATE OR REPLACE VIEW`, include `tour`, and are verified by `tests/test_views.py`:
 
-| View | Grain | v1 ATP Rows | Purpose |
+| View | Grain | ATP Rows (`2000–2026`) | Purpose |
 | --- | --- | ---: | --- |
-| `v_match_details` | 1 row per `match_uid` | `79,299` | Denormalized matches + tournaments + winner/loser metadata, `round_order`, and `is_upset` |
-| `v_player_career_stats` | 1 row per `(tour, player_id, surface)` | `8,548` | Career (`surface = 'All'`) and per-surface W–L records, individual titles, and weighted serve/return stats |
-| `v_head_to_head` | 1 row per `(tour, player_a_id, player_b_id, surface)` | `99,760` | Canonical unordered rivalries (`player_a_id < player_b_id`), overall (`'All'`) and per surface |
+| `v_match_details` | 1 row per `match_uid` | `80,680` | Denormalized matches + tournaments + winner/loser metadata, `round_order`, and `is_upset` |
+| `v_player_career_stats` | 1 row per `(tour, player_id, surface)` | `8,641` | Career (`surface = 'All'`) and per-surface W–L records, individual titles, and weighted serve/return stats |
+| `v_head_to_head` | 1 row per `(tour, player_a_id, player_b_id, surface)` | `101,448` | Canonical unordered rivalries (`player_a_id < player_b_id`), overall (`'All'`) and per surface |
 
 ### Canonical `round_order`
 Chronological ordering across SQL views, Elo, and ML pipelines sorts deterministically by `(tourney_date, tourney_id, round_order, match_num)`:

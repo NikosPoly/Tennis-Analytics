@@ -17,18 +17,41 @@ def _print_summary(summary: LoadSummary) -> None:
     """Print a concise summary of prepared and persisted row counts."""
     mode = "DRY RUN (no database writes)" if summary.dry_run else "LOADED"
     print(f"\n=== {summary.tour.upper()} Load Summary [{mode}] ===")
-    print(f"  Match CSV files : {summary.match_files}")
+    if summary.tml_files > 0:
+        sack_files = summary.match_files - summary.tml_files
+        print(
+            f"  Match CSV files : {summary.match_files} "
+            f"({sack_files} Sackmann, {summary.tml_files} TML)"
+        )
+    else:
+        print(f"  Match CSV files : {summary.match_files}")
+
+    synth_note = (
+        f" (+{summary.tml_synthetic_players} synthetic TML)"
+        if summary.tml_synthetic_players > 0
+        else ""
+    )
     print(
-        f"  players         : {summary.players_prepared:>7,} prepared"
+        f"  players         : {summary.players_prepared:>7,} prepared{synth_note}"
         + ("" if summary.dry_run else f" | {summary.players_affected:>7,} inserted/updated")
+    )
+    t_del = (
+        f" | {summary.tournaments_deleted:>5,} pruned"
+        if (not summary.dry_run and summary.tournaments_deleted > 0)
+        else ""
     )
     print(
         f"  tournaments     : {summary.tournaments_prepared:>7,} prepared"
-        + ("" if summary.dry_run else f" | {summary.tournaments_affected:>7,} inserted/updated")
+        + ("" if summary.dry_run else f" | {summary.tournaments_affected:>7,} inserted/updated{t_del}")
+    )
+    m_del = (
+        f" | {summary.matches_deleted:>5,} pruned"
+        if (not summary.dry_run and summary.matches_deleted > 0)
+        else ""
     )
     print(
         f"  matches         : {summary.matches_prepared:>7,} prepared"
-        + ("" if summary.dry_run else f" | {summary.matches_affected:>7,} inserted/updated")
+        + ("" if summary.dry_run else f" | {summary.matches_affected:>7,} inserted/updated{m_del}")
     )
 
     status_parts = ", ".join(
@@ -78,6 +101,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Base directory containing <tour>/ CSV files (default: data/raw)",
     )
     parser.add_argument(
+        "--tml-dir",
+        type=Path,
+        default=None,
+        help="Directory containing TennisMyLife <year>.csv files (default: <raw-dir>/tml when --tml-years is set)",
+    )
+    parser.add_argument(
+        "--tml-years",
+        type=int,
+        nargs="+",
+        default=None,
+        help="Season year(s) to load from TML instead of Sackmann (ATP only, e.g. --tml-years 2026)",
+    )
+    parser.add_argument(
+        "--replace-seasons",
+        type=int,
+        nargs="+",
+        default=None,
+        help="Season year(s) whose stale DB matches/orphaned tournaments not in this load should be pruned atomically",
+    )
+    parser.add_argument(
         "--schema",
         type=Path,
         default=DEFAULT_SCHEMA_PATH,
@@ -101,6 +144,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         and args.start_year > args.end_year
     ):
         parser.error("--start-year must be <= --end-year")
+    if args.tml_dir is not None and not args.tml_years:
+        parser.error("--tml-years is required when --tml-dir is specified")
 
     return args
 
@@ -117,6 +162,9 @@ def main(argv: list[str] | None = None) -> int:
                 tour=args.tour,
                 start_year=args.start_year,
                 end_year=args.end_year,
+                tml_dir=args.tml_dir,
+                tml_years=args.tml_years,
+                replace_seasons=args.replace_seasons,
                 dry_run=True,
             )
         else:
@@ -127,6 +175,9 @@ def main(argv: list[str] | None = None) -> int:
                     tour=args.tour,
                     start_year=args.start_year,
                     end_year=args.end_year,
+                    tml_dir=args.tml_dir,
+                    tml_years=args.tml_years,
+                    replace_seasons=args.replace_seasons,
                     ensure_schema=not args.skip_schema,
                     schema_path=args.schema,
                     dry_run=False,
