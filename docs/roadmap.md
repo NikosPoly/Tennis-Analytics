@@ -87,9 +87,18 @@ Small tactical Streamlit UI/visual tweaks are tracked as GitHub Issues; larger v
 
 ---
 
-### Milestone 7 — Full 2026 Season Data Refresh
+### Milestone 7 — Full 2026 Season Data Refresh ✅ *(Complete)*
 - **Branch:** `feat/full-2026-data`
-- **Goal:** Validate and integrate an up-to-date ATP match data source covering the full 2026 season (beyond the May 2026 archive snapshot), verify player/tournament ID consistency, and refresh PostgreSQL (`players`, `tournaments`, `matches`, `match_elo`) and retrained ML artifacts idempotently.
+- **Deliverables:**
+  - **TML validation & normalization (`src/tennis_analytics/tml.py`, `scripts/validation/validate_tml.py`, `tests/test_tml.py`):** Verified TennisMyLife (`stats.tennismylife.org`) `2026.csv` (`2,830` matches from `2026-01-02` through `2026-11-29` ATP Finals & Davis Cup Finals, `98.1%` serve stats including `124/127` Roland Garros and `162/197` Davis Cup) with `100%` winner and ranking agreement against overlapping Sackmann `2025–2026` matches; added pure TML-to-Sackmann normalization (`250`/`500` → `A`, per-tournament `MIN(tourney_date)`, Davis Cup blank `round` → `'RR'`) and a deterministic 5-layer ATP-ID → Sackmann integer `player_id` cross-walk (`403/407` matched to Sackmann + `4` deterministic synthetic debutants, `0` collisions, `0` missing FKs).
+  - **Idempotent loader overrides & season replacement (`src/tennis_analytics/loader.py`, `scripts/load_db.py`, `tests/test_loader.py`):** Added `--tml-dir` / `--tml-years` season overrides and atomic `--replace-seasons` stale-match/orphaned-tournament pruning (`0` rows affected/pruned on re-run), refreshing PostgreSQL to `66,916` players, `3,815` tournaments, `80,680` matches, and `80,680` `match_elo` rows (`80,217` rated).
+  - **Refreshed ML artifact & full `2024–2026` test evaluation:** Retrained `models/atp_match_predictor.joblib` with `train` (`2002–2021`) and `val` (`2022–2023`) unchanged and held-out `test` (`2024–2026`) expanded from `7,412` → `8,784` matches (`lightgbm` `0.6067` log loss, `0.2105` Brier, `0.0254` ECE — beating `blended_elo_50` by `-0.0263`), moving live CLI & Streamlit inference to `2026-11-29` with all `69` tests green.
+
+---
+
+### Milestone 7.5 *(Under Review)* — Full Historical Migration to TennisMyLife (TML) Match Data
+- **Status:** Optional / needs review before branching
+- **Goal:** Evaluate replacing historical `2000–2025` ATP matches from Sackmann with TennisMyLife's fuller match CSVs (`2000.csv`–`2026.csv`, while keeping Sackmann-only player metadata such as `wikidata_id` and historical player cross-references), weighing the modeling and analytics upside of TML-native fields (`250` vs. `500` tournament levels, exact per-match dates, `indoor` flag, and fuller Davis Cup/Grand Slam box scores) against schema migration effort (`player_id` handling, historical record reconciliation, and non-commercial usage terms).
 
 ---
 
@@ -103,7 +112,7 @@ Small tactical Streamlit UI/visual tweaks are tracked as GitHub Issues; larger v
 
 ### Milestone 9 — Absence, Retirement & Comeback-Rust Features
 - **Branch:** `feat/injury-layoff-features`
-- **Goal:** Engineer strictly pre-match proxies for injury/illness absences directly from match history (e.g., prior-match retirement/walkover indicators, layoff following a retirement, finer layoff tiers, and comeback-rust match count after long absences), keeping only changes that improve validation log loss and Brier score.
+- **Goal:** Engineer strictly pre-match proxies for injury/illness absences directly from match history (e.g., prior-match retirement/walkover indicators, layoff following a retirement, finer layoff tiers such as `60d / 90d / 120d / 180d`, ranking-staleness / Elo × layoff interactions that properly discount stale ratings during multi-month absences, and comeback-rust match count after long absences), keeping only changes that improve validation log loss and Brier score.
 
 ---
 
