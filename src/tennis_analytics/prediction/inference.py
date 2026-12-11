@@ -16,7 +16,7 @@ import pandas as pd
 import psycopg
 
 from tennis_analytics.cleaning import normalize_tour
-from tennis_analytics.db import get_connection
+from tennis_analytics.db import get_connection, round_order_sql_case
 from tennis_analytics.elo import (
     DEFAULT_ELO_CONFIG,
     blended_elo,
@@ -207,62 +207,26 @@ FROM players
 WHERE tour = %s
 """
 
-_FETCH_LATEST_OVERALL_ELO_SQL = """
+_FETCH_LATEST_OVERALL_ELO_SQL = f"""
 WITH player_elo_events AS (
     SELECT
-        m.winner_id AS player_id,
+        v.player_id,
         t.tourney_date,
         m.tourney_id,
-        CASE m.round
-            WHEN 'ER'   THEN 10
-            WHEN 'R128' THEN 20
-            WHEN 'R64'  THEN 30
-            WHEN 'R32'  THEN 40
-            WHEN 'R16'  THEN 50
-            WHEN 'RR'   THEN 55
-            WHEN 'QF'   THEN 60
-            WHEN 'SF'   THEN 70
-            WHEN 'BR'   THEN 80
-            WHEN 'F'    THEN 90
-            ELSE 10000
-        END AS round_order,
+        {round_order_sql_case("m.round")} AS round_order,
         m.match_num,
-        e.winner_elo_after AS overall_elo,
-        e.winner_matches_before + CASE WHEN e.elo_updated THEN 1 ELSE 0 END AS matches_played
+        v.overall_elo,
+        v.matches_before + CASE WHEN e.elo_updated THEN 1 ELSE 0 END AS matches_played
     FROM matches AS m
     JOIN tournaments AS t
         ON t.tour = m.tour AND t.tourney_id = m.tourney_id
     JOIN match_elo AS e
         ON e.match_uid = m.match_uid
-    WHERE m.tour = %s
-
-    UNION ALL
-
-    SELECT
-        m.loser_id AS player_id,
-        t.tourney_date,
-        m.tourney_id,
-        CASE m.round
-            WHEN 'ER'   THEN 10
-            WHEN 'R128' THEN 20
-            WHEN 'R64'  THEN 30
-            WHEN 'R32'  THEN 40
-            WHEN 'R16'  THEN 50
-            WHEN 'RR'   THEN 55
-            WHEN 'QF'   THEN 60
-            WHEN 'SF'   THEN 70
-            WHEN 'BR'   THEN 80
-            WHEN 'F'    THEN 90
-            ELSE 10000
-        END AS round_order,
-        m.match_num,
-        e.loser_elo_after AS overall_elo,
-        e.loser_matches_before + CASE WHEN e.elo_updated THEN 1 ELSE 0 END AS matches_played
-    FROM matches AS m
-    JOIN tournaments AS t
-        ON t.tour = m.tour AND t.tourney_id = m.tourney_id
-    JOIN match_elo AS e
-        ON e.match_uid = m.match_uid
+    CROSS JOIN LATERAL (
+        VALUES
+            (m.winner_id, e.winner_elo_after, e.winner_matches_before),
+            (m.loser_id, e.loser_elo_after, e.loser_matches_before)
+    ) AS v(player_id, overall_elo, matches_before)
     WHERE m.tour = %s
 )
 SELECT DISTINCT ON (player_id)
@@ -273,65 +237,27 @@ FROM player_elo_events
 ORDER BY player_id, tourney_date DESC, tourney_id DESC, round_order DESC, match_num DESC
 """
 
-_FETCH_LATEST_SURFACE_ELO_SQL = """
+_FETCH_LATEST_SURFACE_ELO_SQL = f"""
 WITH player_surface_events AS (
     SELECT
-        m.winner_id AS player_id,
+        v.player_id,
         e.surface,
         t.tourney_date,
         m.tourney_id,
-        CASE m.round
-            WHEN 'ER'   THEN 10
-            WHEN 'R128' THEN 20
-            WHEN 'R64'  THEN 30
-            WHEN 'R32'  THEN 40
-            WHEN 'R16'  THEN 50
-            WHEN 'RR'   THEN 55
-            WHEN 'QF'   THEN 60
-            WHEN 'SF'   THEN 70
-            WHEN 'BR'   THEN 80
-            WHEN 'F'    THEN 90
-            ELSE 10000
-        END AS round_order,
+        {round_order_sql_case("m.round")} AS round_order,
         m.match_num,
-        e.winner_surface_elo_after AS surface_elo,
-        e.winner_surface_matches_before + CASE WHEN e.elo_updated THEN 1 ELSE 0 END AS surface_matches
+        v.surface_elo,
+        v.surface_matches_before + CASE WHEN e.elo_updated THEN 1 ELSE 0 END AS surface_matches
     FROM matches AS m
     JOIN tournaments AS t
         ON t.tour = m.tour AND t.tourney_id = m.tourney_id
     JOIN match_elo AS e
         ON e.match_uid = m.match_uid
-    WHERE m.tour = %s
-      AND e.surface IS NOT NULL
-
-    UNION ALL
-
-    SELECT
-        m.loser_id AS player_id,
-        e.surface,
-        t.tourney_date,
-        m.tourney_id,
-        CASE m.round
-            WHEN 'ER'   THEN 10
-            WHEN 'R128' THEN 20
-            WHEN 'R64'  THEN 30
-            WHEN 'R32'  THEN 40
-            WHEN 'R16'  THEN 50
-            WHEN 'RR'   THEN 55
-            WHEN 'QF'   THEN 60
-            WHEN 'SF'   THEN 70
-            WHEN 'BR'   THEN 80
-            WHEN 'F'    THEN 90
-            ELSE 10000
-        END AS round_order,
-        m.match_num,
-        e.loser_surface_elo_after AS surface_elo,
-        e.loser_surface_matches_before + CASE WHEN e.elo_updated THEN 1 ELSE 0 END AS surface_matches
-    FROM matches AS m
-    JOIN tournaments AS t
-        ON t.tour = m.tour AND t.tourney_id = m.tourney_id
-    JOIN match_elo AS e
-        ON e.match_uid = m.match_uid
+    CROSS JOIN LATERAL (
+        VALUES
+            (m.winner_id, e.winner_surface_elo_after, e.winner_surface_matches_before),
+            (m.loser_id, e.loser_surface_elo_after, e.loser_surface_matches_before)
+    ) AS v(player_id, surface_elo, surface_matches_before)
     WHERE m.tour = %s
       AND e.surface IS NOT NULL
 )
@@ -478,13 +404,13 @@ def load_inference_context(
         cur.execute(_FETCH_PLAYERS_SQL, (normalized_tour,))
         player_rows = cur.fetchall()
 
-        cur.execute(_FETCH_LATEST_OVERALL_ELO_SQL, (normalized_tour, normalized_tour))
+        cur.execute(_FETCH_LATEST_OVERALL_ELO_SQL, (normalized_tour,))
         overall_elo_map: dict[int, tuple[float, int]] = {
             int(pid): (float(elo), int(n_matches))
             for pid, elo, n_matches in cur.fetchall()
         }
 
-        cur.execute(_FETCH_LATEST_SURFACE_ELO_SQL, (normalized_tour, normalized_tour))
+        cur.execute(_FETCH_LATEST_SURFACE_ELO_SQL, (normalized_tour,))
         surface_elo_map: dict[int, dict[str, float]] = {}
         surface_matches_map: dict[int, dict[str, int]] = {}
         for pid, surf, s_elo, s_n in cur.fetchall():

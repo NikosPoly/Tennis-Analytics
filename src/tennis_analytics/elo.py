@@ -31,7 +31,15 @@ import pandas as pd
 import psycopg
 
 from tennis_analytics.cleaning import normalize_tour
-from tennis_analytics.db import DEFAULT_SCHEMA_PATH, apply_schema, upsert_dataframe
+from tennis_analytics.db import (
+    DEFAULT_SCHEMA_PATH,
+    ROUND_ORDER,
+    UNKNOWN_ROUND_SORT_KEY,
+    apply_schema,
+    query_dataframe,
+    round_order_sql_case,
+    upsert_dataframe,
+)
 
 MATCH_ELO_COLUMNS: tuple[str, ...] = (
     "match_uid",
@@ -66,21 +74,7 @@ REQUIRED_MATCH_COLUMNS: tuple[str, ...] = (
     "loser_id",
 )
 
-# Canonical round progression matching `sql/views.sql` (`v_match_details.round_order`).
-ROUND_ORDER: dict[str, int] = {
-    "ER": 10,
-    "R128": 20,
-    "R64": 30,
-    "R32": 40,
-    "R16": 50,
-    "RR": 55,
-    "QF": 60,
-    "SF": 70,
-    "BR": 80,
-    "F": 90,
-}
-
-_UNKNOWN_ROUND_SORT_KEY = 10_000
+_UNKNOWN_ROUND_SORT_KEY = UNKNOWN_ROUND_SORT_KEY
 _PROB_EPS = 1e-15
 
 DEFAULT_UPDATE_STATUSES: tuple[str, ...] = ("completed", "retired")
@@ -700,7 +694,7 @@ class EloRunSummary:
     dry_run: bool = False
 
 
-_FETCH_MATCHES_SQL = """
+_FETCH_MATCHES_SQL = f"""
 SELECT
     m.match_uid,
     m.tour,
@@ -732,19 +726,7 @@ WHERE m.tour = %s
 ORDER BY
     t.tourney_date,
     m.tourney_id,
-    CASE m.round
-        WHEN 'ER'   THEN 10
-        WHEN 'R128' THEN 20
-        WHEN 'R64'  THEN 30
-        WHEN 'R32'  THEN 40
-        WHEN 'R16'  THEN 50
-        WHEN 'RR'   THEN 55
-        WHEN 'QF'   THEN 60
-        WHEN 'SF'   THEN 70
-        WHEN 'BR'   THEN 80
-        WHEN 'F'    THEN 90
-        ELSE 10000
-    END,
+    {round_order_sql_case("m.round")},
     m.match_num
 """
 
@@ -755,11 +737,7 @@ def fetch_matches_for_elo(
 ) -> pd.DataFrame:
     """Fetch matches for `tour` from PostgreSQL in canonical chronological order."""
     normalized_tour = normalize_tour(tour)
-    with conn.cursor() as cur:
-        cur.execute(_FETCH_MATCHES_SQL, (normalized_tour,))
-        rows = cur.fetchall()
-        columns = [desc[0] for desc in cur.description or ()]
-    return pd.DataFrame(rows, columns=columns)
+    return query_dataframe(conn, _FETCH_MATCHES_SQL, (normalized_tour,))
 
 
 def load_match_elo(

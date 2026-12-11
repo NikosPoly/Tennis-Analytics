@@ -14,6 +14,7 @@ import pandas as pd
 import psycopg
 
 from tennis_analytics.cleaning import normalize_tour
+from tennis_analytics.db import query_dataframe, round_order_sql_case
 
 SURFACE_ORDER: tuple[str, ...] = ("All", "Hard", "Clay", "Grass", "Carpet", "Unknown")
 INACTIVE_PLAYER_DAYS = 365
@@ -342,19 +343,6 @@ def orient_head_to_head_summary(
     return sort_surface_rows(oriented, surface_col="surface")
 
 
-def _query_dataframe(
-    conn: psycopg.Connection,
-    query: str,
-    params: tuple[object, ...] = (),
-) -> pd.DataFrame:
-    """Execute a read-only SQL query and return the results as a pandas DataFrame."""
-    with conn.cursor() as cur:
-        cur.execute(query, params)
-        rows = cur.fetchall()
-        columns = [desc.name for desc in cur.description] if cur.description else []
-    return pd.DataFrame(rows, columns=columns)
-
-
 _FETCH_AVAILABLE_TOURS_SQL = """
 SELECT DISTINCT tour
 FROM matches
@@ -426,25 +414,13 @@ WHERE tour = %s
   AND matches_played >= %s
 """
 
-_FETCH_PLAYER_DIRECTORY_ELO_SQL = """
+_FETCH_PLAYER_DIRECTORY_ELO_SQL = f"""
 WITH elo_rows AS MATERIALIZED (
     SELECT
         v.player_id,
         t.tourney_date,
         m.tourney_id,
-        CASE m.round
-            WHEN 'ER'   THEN 10
-            WHEN 'R128' THEN 20
-            WHEN 'R64'  THEN 30
-            WHEN 'R32'  THEN 40
-            WHEN 'R16'  THEN 50
-            WHEN 'RR'   THEN 55
-            WHEN 'QF'   THEN 60
-            WHEN 'SF'   THEN 70
-            WHEN 'BR'   THEN 80
-            WHEN 'F'    THEN 90
-            ELSE 10000
-        END AS round_order,
+        {round_order_sql_case("m.round")} AS round_order,
         m.match_num,
         v.elo_after
     FROM matches AS m
@@ -759,7 +735,7 @@ def fetch_player_directory(
     if min_matches < 0:
         raise ValueError(f"min_matches must be non-negative, got {min_matches!r}.")
     normalized_tour = normalize_tour(tour)
-    career_df = _query_dataframe(
+    career_df = query_dataframe(
         conn,
         _FETCH_PLAYER_DIRECTORY_CAREER_SQL,
         (normalized_tour, min_matches),
@@ -770,7 +746,7 @@ def fetch_player_directory(
         career_df["display_label"] = pd.Series(dtype="object")
         return career_df
 
-    elo_df = _query_dataframe(
+    elo_df = query_dataframe(
         conn,
         _FETCH_PLAYER_DIRECTORY_ELO_SQL,
         (normalized_tour,),
@@ -794,7 +770,7 @@ def fetch_player_career_stats(
 ) -> pd.DataFrame:
     """Fetch overall ('All') and per-surface career statistics for one player."""
     normalized_tour = normalize_tour(tour)
-    df = _query_dataframe(
+    df = query_dataframe(
         conn,
         _FETCH_PLAYER_CAREER_STATS_SQL,
         (normalized_tour, int(player_id)),
@@ -811,7 +787,7 @@ def fetch_player_elo_history(
     """Fetch chronological match log and overall/surface Elo trajectory for one player."""
     normalized_tour = normalize_tour(tour)
     pid = int(player_id)
-    return _query_dataframe(
+    return query_dataframe(
         conn,
         _FETCH_PLAYER_ELO_HISTORY_SQL,
         (normalized_tour, pid, normalized_tour, pid),
@@ -833,7 +809,7 @@ def fetch_head_to_head_summary(
 
     normalized_tour = normalize_tour(tour)
     canon_a, canon_b = (pid_a, pid_b) if pid_a < pid_b else (pid_b, pid_a)
-    raw = _query_dataframe(
+    raw = query_dataframe(
         conn,
         _FETCH_H2H_SUMMARY_SQL,
         (normalized_tour, canon_a, canon_b),
@@ -855,7 +831,7 @@ def fetch_head_to_head_matches(
         raise ValueError("Head-to-head requires two distinct player IDs.")
 
     normalized_tour = normalize_tour(tour)
-    return _query_dataframe(
+    return query_dataframe(
         conn,
         _FETCH_H2H_MATCHES_SQL,
         (normalized_tour, pid_a, pid_b, normalized_tour, pid_b, pid_a),

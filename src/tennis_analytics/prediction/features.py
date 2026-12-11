@@ -30,6 +30,7 @@ import pandas as pd
 import psycopg
 
 from tennis_analytics.cleaning import normalize_tour
+from tennis_analytics.db import query_dataframe, round_order_sql_case
 from tennis_analytics.elo import (
     DEFAULT_UPDATE_STATUSES,
     blended_elo,
@@ -1329,7 +1330,7 @@ def build_feature_dataset(
 
 # Strictly selects ONLY `match_elo.*_before` columns (never `*_after`) and never
 # selects `matches.score`.
-_FETCH_FEATURES_SQL = """
+_FETCH_FEATURES_SQL = f"""
 SELECT
     m.match_uid,
     m.tour,
@@ -1397,19 +1398,7 @@ WHERE m.tour = %s
 ORDER BY
     t.tourney_date,
     m.tourney_id,
-    CASE m.round
-        WHEN 'ER'   THEN 10
-        WHEN 'R128' THEN 20
-        WHEN 'R64'  THEN 30
-        WHEN 'R32'  THEN 40
-        WHEN 'R16'  THEN 50
-        WHEN 'RR'   THEN 55
-        WHEN 'QF'   THEN 60
-        WHEN 'SF'   THEN 70
-        WHEN 'BR'   THEN 80
-        WHEN 'F'    THEN 90
-        ELSE 10000
-    END,
+    {round_order_sql_case("m.round")},
     m.match_num
 """
 
@@ -1420,8 +1409,4 @@ def fetch_matches_for_features(
 ) -> pd.DataFrame:
     """Fetch matches joined with strictly pre-match `match_elo.*_before` columns."""
     normalized_tour = normalize_tour(tour)
-    with conn.cursor() as cur:
-        cur.execute(_FETCH_FEATURES_SQL, (normalized_tour,))
-        rows = cur.fetchall()
-        columns = [desc[0] for desc in cur.description or ()]
-    return pd.DataFrame(rows, columns=columns)
+    return query_dataframe(conn, _FETCH_FEATURES_SQL, (normalized_tour,))
