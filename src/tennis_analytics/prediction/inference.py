@@ -21,23 +21,23 @@ from tennis_analytics.elo import (
     DEFAULT_ELO_CONFIG,
     blended_elo,
     expected_win_probability,
-    sort_matches_chronologically,
 )
 from tennis_analytics.prediction.features import (
-    DEFAULT_FEATURE_CONFIG,
-    FeatureConfig,
-    PlayerStateTracker,
-    _extract_serve_tuple,
-    _is_missing,
-    _opt_float,
-    _opt_text,
-    _to_date,
     compute_pair_features,
     fetch_matches_for_features,
 )
 from tennis_analytics.prediction.modeling import (
     TrainedModelArtifact,
     load_model_artifact,
+)
+from tennis_analytics.prediction.state import (
+    DEFAULT_FEATURE_CONFIG,
+    FeatureConfig,
+    PlayerStateTracker,
+    opt_float,
+    opt_text,
+    replay_player_state_tracker,
+    to_date,
 )
 
 _CANONICAL_SURFACES: dict[str, str] = {
@@ -271,126 +271,6 @@ ORDER BY player_id, surface, tourney_date DESC, tourney_id DESC, round_order DES
 """
 
 
-def replay_player_state_tracker(
-    matches: pd.DataFrame,
-    *,
-    config: FeatureConfig = DEFAULT_FEATURE_CONFIG,
-) -> PlayerStateTracker:
-    """Replay matches chronologically into a `PlayerStateTracker` without building rows."""
-    tracker = PlayerStateTracker(config=config)
-    if matches.empty:
-        return tracker
-
-    ordered = sort_matches_chronologically(matches)
-    rows = zip(
-        ordered["tour"].tolist(),
-        ordered["tourney_id"].tolist(),
-        ordered["tourney_date"].tolist(),
-        ordered["surface"].tolist(),
-        ordered["completion_status"].tolist(),
-        ordered["minutes"].tolist(),
-        ordered["has_stat_anomaly"].tolist(),
-        ordered["winner_id"].tolist(),
-        ordered["loser_id"].tolist(),
-        ordered["winner_rank"].tolist(),
-        ordered["loser_rank"].tolist(),
-        ordered["winner_rank_points"].tolist(),
-        ordered["loser_rank_points"].tolist(),
-        ordered["winner_age"].tolist(),
-        ordered["loser_age"].tolist(),
-        ordered["winner_height_cm"].tolist(),
-        ordered["loser_height_cm"].tolist(),
-        ordered["winner_hand"].tolist(),
-        ordered["loser_hand"].tolist(),
-        ordered["w_ace"].tolist(),
-        ordered["w_df"].tolist(),
-        ordered["w_svpt"].tolist(),
-        ordered["w_1st_in"].tolist(),
-        ordered["w_1st_won"].tolist(),
-        ordered["w_2nd_won"].tolist(),
-        ordered["w_bp_saved"].tolist(),
-        ordered["w_bp_faced"].tolist(),
-        ordered["l_ace"].tolist(),
-        ordered["l_df"].tolist(),
-        ordered["l_svpt"].tolist(),
-        ordered["l_1st_in"].tolist(),
-        ordered["l_1st_won"].tolist(),
-        ordered["l_2nd_won"].tolist(),
-        ordered["l_bp_saved"].tolist(),
-        ordered["l_bp_faced"].tolist(),
-        strict=True,
-    )
-
-    for row in rows:
-        (
-            raw_tour,
-            raw_tourney_id,
-            raw_date,
-            raw_surface,
-            raw_status,
-            raw_minutes,
-            raw_anomaly,
-            raw_w_id,
-            raw_l_id,
-            raw_w_rank,
-            raw_l_rank,
-            raw_w_pts,
-            raw_l_pts,
-            raw_w_age,
-            raw_l_age,
-            raw_w_ht,
-            raw_l_ht,
-            raw_w_hand,
-            raw_l_hand,
-            w_ace,
-            w_df,
-            w_svpt,
-            w_1st_in,
-            w_1st_won,
-            w_2nd_won,
-            w_bp_saved,
-            w_bp_faced,
-            l_ace,
-            l_df,
-            l_svpt,
-            l_1st_in,
-            l_1st_won,
-            l_2nd_won,
-            l_bp_saved,
-            l_bp_faced,
-        ) = row
-
-        tracker.update_after_match(
-            tour=str(raw_tour).strip().lower(),
-            tourney_id=str(raw_tourney_id),
-            match_date=_to_date(raw_date),
-            surface=_opt_text(raw_surface),
-            completion_status=str(raw_status).strip().lower(),
-            minutes=_opt_float(raw_minutes),
-            has_stat_anomaly=False if _is_missing(raw_anomaly) else bool(raw_anomaly),
-            winner_id=int(raw_w_id),
-            loser_id=int(raw_l_id),
-            winner_rank=_opt_float(raw_w_rank),
-            loser_rank=_opt_float(raw_l_rank),
-            winner_rank_points=_opt_float(raw_w_pts),
-            loser_rank_points=_opt_float(raw_l_pts),
-            winner_age=_opt_float(raw_w_age),
-            loser_age=_opt_float(raw_l_age),
-            winner_height_cm=_opt_float(raw_w_ht),
-            loser_height_cm=_opt_float(raw_l_ht),
-            winner_hand=_opt_text(raw_w_hand),
-            loser_hand=_opt_text(raw_l_hand),
-            w_serve_stats=_extract_serve_tuple(
-                w_ace, w_df, w_svpt, w_1st_in, w_1st_won, w_2nd_won, w_bp_saved, w_bp_faced
-            ),
-            l_serve_stats=_extract_serve_tuple(
-                l_ace, l_df, l_svpt, l_1st_in, l_1st_won, l_2nd_won, l_bp_saved, l_bp_faced
-            ),
-        )
-
-    return tracker
-
-
 def load_inference_context(
     conn: psycopg.Connection,
     *,
@@ -433,10 +313,10 @@ def load_inference_context(
         profile = PlayerProfile(
             player_id=pid_int,
             full_name=display_name,
-            hand=_opt_text(hand),
-            birth_date=_to_date(birth_date) if birth_date is not None else None,
-            height_cm=_opt_float(height_cm),
-            ioc=_opt_text(ioc),
+            hand=opt_text(hand),
+            birth_date=to_date(birth_date) if birth_date is not None else None,
+            height_cm=opt_float(height_cm),
+            ioc=opt_text(ioc),
             overall_elo=overall_elo,
             matches_played=n_played,
             surface_elos=surface_elo_map.get(pid_int, {}),
@@ -557,8 +437,8 @@ def predict_match(
             surface_elo=surf_elo,
             matches_before=prof.matches_played,
             surface_matches_before=surf_matches,
-            rank=_opt_float(meta.get("last_rank")),
-            rank_points=_opt_float(meta.get("last_rank_points")),
+            rank=opt_float(meta.get("last_rank")),
+            rank_points=opt_float(meta.get("last_rank_points")),
             age=_resolve_player_age(prof, meta, effective_date),
             height_cm=prof.height_cm,
             hand=prof.hand,
