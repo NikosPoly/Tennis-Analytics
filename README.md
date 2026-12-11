@@ -3,7 +3,7 @@
 An end-to-end data project on professional tennis matches: load the data into
 PostgreSQL, analyse it and predict match winners.
 
-**Status:** v1 complete (Milestones 1–5): raw ATP 2000–2026 download & validation, PostgreSQL schema & idempotent bulk loader, SQL analytics views (`v_match_details`, `v_player_career_stats`, `v_head_to_head`), chronological overall & surface Elo ratings (`match_elo`), leakage-free ML match prediction (Symmetric Logistic Regression & LightGBM + `predict_match` inference), interactive Streamlit explorer & matchup app (`app/streamlit_app.py`), automated tests, and exploratory/evaluation notebooks.
+**Status:** v1 complete (Milestones 1–5) + v2 Milestones 6–7 complete: ATP `2000–2026` full-season dataset (`2000–2025` Jeff Sackmann + full `2026` TennisMyLife through `2026-11-29`), PostgreSQL schema & idempotent bulk loader, SQL analytics views (`v_match_details`, `v_player_career_stats`, `v_head_to_head`), chronological overall & surface Elo ratings (`match_elo`), leakage-free ML match prediction (Symmetric Logistic Regression & LightGBM + `predict_match` inference), interactive Streamlit explorer & matchup app (`app/streamlit_app.py`), automated tests (`69` tests), and exploratory/evaluation notebooks.
 
 ## Requirements
 
@@ -46,6 +46,13 @@ python scripts/validation/validate_players.py data/raw/atp/atp_matches_*.csv
 ```bash
 python scripts/load_db.py --dry-run   # clean & validate without writing to DB
 python scripts/load_db.py             # apply schema and load all downloaded ATP seasons
+```
+
+*(Optional — Full 2026 Season Refresh via TennisMyLife):* Because the Sackmann archive stops after May 2026, you can download the complete `2026.csv` from [TennisMyLife Match Database](https://stats.tennismylife.org/tennis-match-database) into `data/raw/tml/2026.csv`, audit the normalization & player cross-walk, and atomically replace `2026`:
+
+```bash
+python scripts/validation/validate_tml.py data/raw/tml/2026.csv
+python scripts/load_db.py --tml-years 2026 --replace-seasons 2026
 ```
 
 ### 4. Apply SQL analytics views & explore
@@ -104,9 +111,7 @@ pytest -v
 
 ## Data & License
 
-Match and player data are downloaded at runtime from the
-[tennis-sackmann-archive](https://github.com/Aneeshers/tennis-sackmann-archive),
-an archive of Jeff Sackmann's tennis datasets.
+This repository is strictly for **personal, educational, and non-commercial research use**. Raw CSV files and trained model artifacts are git-ignored (`data/`, `models/`) and are never committed or redistributed.
 
-- **Credit:** Jeff Sackmann (Tennis Abstract)
-- **License:** [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (non-commercial, share-alike). Raw CSV files are not committed to this repository.
+- **ATP `2000–2025` & Player Metadata:** Downloaded at runtime from [tennis-sackmann-archive](https://github.com/Aneeshers/tennis-sackmann-archive), an archive of **Jeff Sackmann's** (Tennis Abstract) datasets — licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (non-commercial, share-alike).
+- **Full `2026` Season Refresh (Optional):** Sourced from the [TennisMyLife (TML) Tennis Match Database](https://stats.tennismylife.org/tennis-match-database) — subject to the [TennisMyLife Data Usage Terms](https://stats.tennismylife.org/tennis-match-database#usage-terms) (personal, educational, and non-commercial research use only; no commercial use or raw CSV redistribution).
