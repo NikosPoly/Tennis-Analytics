@@ -72,13 +72,18 @@ A milestone plan for **Tennis Analytics**: building from raw ATP match data in P
 
 ---
 
-## v2 Milestones *(Planned)*
+## v2 Milestones *(In Progress)*
 
 Small tactical Streamlit UI/visual tweaks are tracked as GitHub Issues; larger v2 engineering, data, and modeling work is organized into the milestones below:
 
-### Milestone 6 — Codebase Audit, Refactor & Packaging Cleanup
+### Milestone 6 — Codebase Audit, Refactor & Packaging Cleanup ✅ *(Complete)*
 - **Branch:** `refactor/codebase-tidy`
-- **Goal:** Review repository layout across `src/`, `app/`, `scripts/`, `sql/`, `tests/`, `docs/`, and `notebooks/` before adding v2 features — drop dead or redundant files, deduplicate shared SQL/Python logic, and split or merge modules so each file has one clear responsibility.
+- **Deliverables:**
+  - **Packaging & hygiene:** Removed redundant `requirements.txt`, synced `tennis_analytics.__version__` (`1.0.0`) with `pyproject.toml`, moved `numpy` into core `dependencies`, and added `.ipynb_checkpoints/` to `.gitignore`.
+  - **Shared DB & evaluation primitives:** Centralized `query_dataframe()`, `ROUND_ORDER`, and `round_order_sql_case()` in `src/tennis_analytics/db.py`; switched `prediction/inference.py` latest-Elo queries to single-scan `CROSS JOIN LATERAL (VALUES ...)`; and extracted all scoring/calibration metrics into `src/tennis_analytics/metrics.py` (re-exported for backwards compatibility).
+  - **Modular prediction state:** Split chronological `PlayerStateTracker`, `PlayerPreMatchSnapshot`, `FeatureConfig`, and unified `replay_player_state_tracker()` out of `prediction/features.py` into `src/tennis_analytics/prediction/state.py`, eliminating the duplicated 35-column match-replay loop and all private cross-module imports.
+  - **DRY Streamlit components, test fixtures & CLI consistency:** Extracted shared formatters, two-player `⇄ Swap` selector, and inactive-player notices into `app/components.py` (zero visual/behavioral UI change); consolidated PostgreSQL fixtures into `tests/conftest.py`; added unit tests for `metrics.py`, `db.py`, and `loader.py` (`tests/test_metrics.py`, `tests/test_loader.py`); and aligned CLI conventions in `scripts/download_data.py` and `scripts/train_model.py`.
+  - **Consolidated documentation:** Merged overlapping v1 references from 8 files down to 5 layer-focused docs under `docs/` (`roadmap.md`, `design_decisions.md`, `data_and_database.md`, `modeling.md`, `streamlit_app.md`).
 
 ---
 
