@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from datetime import date, timedelta
 
 import numpy as np
@@ -10,7 +9,6 @@ import pandas as pd
 import psycopg
 import pytest
 
-from tennis_analytics.db import get_connection
 from tennis_analytics.prediction.features import build_feature_dataset
 from tennis_analytics.prediction.inference import (
     InferenceContext,
@@ -238,30 +236,13 @@ def test_player_resolution_and_validation_errors() -> None:
 # =============================================================================
 
 
-@pytest.fixture
-def live_db_conn() -> Iterator[psycopg.Connection]:
-    try:
-        conn = get_connection()
-    except (ValueError, psycopg.Error) as exc:
-        pytest.skip(f"PostgreSQL unavailable for inference integration test: {exc}")
-    try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT to_regclass('public.match_elo')")
-            row = cur.fetchone()
-            if row is None or row[0] is None:
-                pytest.skip("Table `match_elo` not available.")
-        yield conn
-    finally:
-        conn.close()
-
-
-def test_live_atp_predict_match_sanity(live_db_conn: psycopg.Connection) -> None:
+def test_live_atp_predict_match_sanity(pg_elo_conn: psycopg.Connection) -> None:
     artifact_file = default_artifact_path("atp")
     if not artifact_file.exists():
         pytest.skip(f"Trained artifact not found at {artifact_file}; run scripts/train_model.py first.")
 
     artifact = load_model_artifact(artifact_file)
-    ctx = load_inference_context(live_db_conn, tour="atp", feature_config=artifact.feature_config)
+    ctx = load_inference_context(pg_elo_conn, tour="atp", feature_config=artifact.feature_config)
 
     # Sinner vs Alcaraz symmetry check on Hard Bo5.
     ab = predict_match(

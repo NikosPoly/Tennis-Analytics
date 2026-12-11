@@ -1,5 +1,7 @@
 """Download raw tennis match and player CSVs from the Sackmann archive."""
 
+from __future__ import annotations
+
 import argparse
 import sys
 import urllib.error
@@ -38,7 +40,8 @@ def download_file(url: str, dest: Path, force: bool = False) -> str:
         return "failed"
 
 
-def main() -> None:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments for downloading raw CSVs."""
     parser = argparse.ArgumentParser(
         description="Download ATP/WTA player and match CSV files into data/."
     )
@@ -71,10 +74,16 @@ def main() -> None:
         action="store_true",
         help="Re-download files even if they already exist locally",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.start_year > args.end_year:
         parser.error("--start-year must be <= --end-year")
+
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
 
     filenames = [f"{args.tour}_players.csv"] + [
         f"{args.tour}_matches_{year}.csv"
@@ -97,9 +106,8 @@ def main() -> None:
         f"\nDone: {counts['downloaded']} downloaded, "
         f"{counts['skipped']} skipped, {counts['failed']} failed."
     )
-    if counts["failed"] > 0:
-        sys.exit(1)
+    return 1 if counts["failed"] > 0 else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

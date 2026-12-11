@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
 from datetime import date
 
 import numpy as np
@@ -11,7 +10,6 @@ import pandas as pd
 import psycopg
 import pytest
 
-from tennis_analytics.db import get_connection
 from tennis_analytics.prediction.features import (
     ALL_FEATURE_COLUMNS,
     ANTISYMMETRIC_FEATURE_COLUMNS,
@@ -479,33 +477,11 @@ def test_feature_config_validation() -> None:
 # =============================================================================
 
 
-@pytest.fixture
-def db_conn() -> Iterator[psycopg.Connection]:
-    try:
-        conn = get_connection()
-    except (ValueError, psycopg.Error) as exc:
-        pytest.skip(f"PostgreSQL unavailable for feature integration tests: {exc}")
-
-    try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT to_regclass('public.match_elo')")
-            row = cur.fetchone()
-            if row is None or row[0] is None:
-                pytest.skip("Table `match_elo` does not exist; run scripts/compute_elo.py first.")
-            cur.execute("SELECT COUNT(*) FROM match_elo WHERE tour = 'atp'")
-            count_row = cur.fetchone()
-            if count_row is None or int(count_row[0]) == 0:
-                pytest.skip("No ATP Elo rows loaded; run scripts/compute_elo.py first.")
-        yield conn
-    finally:
-        conn.close()
-
-
 def test_fetch_and_build_atp_feature_dataset_from_postgres(
-    db_conn: psycopg.Connection,
+    pg_elo_conn: psycopg.Connection,
 ) -> None:
     """Verify SQL fetch excludes `*_after`/`score` and builds a balanced ATP dataset."""
-    raw = fetch_matches_for_features(db_conn, tour="atp")
+    raw = fetch_matches_for_features(pg_elo_conn, tour="atp")
     assert not raw.empty
     assert "score" not in raw.columns
     assert all(not col.endswith("_after") for col in raw.columns)

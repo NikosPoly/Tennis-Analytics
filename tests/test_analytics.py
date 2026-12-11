@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from datetime import date
 
 import pandas as pd
@@ -31,7 +30,6 @@ from tennis_analytics.analytics import (
     orient_head_to_head_summary,
     sort_surface_rows,
 )
-from tennis_analytics.db import apply_views, get_connection
 from tennis_analytics.prediction.features import ALL_FEATURE_COLUMNS
 
 
@@ -183,43 +181,19 @@ def test_orient_head_to_head_summary_swaps_when_reversed() -> None:
 
 
 @pytest.fixture(scope="module")
-def db_conn() -> Iterator[psycopg.Connection]:
-    """Open PostgreSQL connection with views applied, or skip if DB is unavailable."""
-    try:
-        conn = get_connection()
-    except (ValueError, psycopg.OperationalError) as exc:
-        pytest.skip(f"PostgreSQL unavailable for analytics integration tests: {exc}")
-
-    try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT to_regclass('public.match_elo')")
-            row = cur.fetchone()
-            if row is None or row[0] is None:
-                pytest.skip("Table `match_elo` not found; run load_db.py and compute_elo.py first.")
-            cur.execute("SELECT COUNT(*) FROM matches WHERE tour = 'atp'")
-            count_row = cur.fetchone()
-            if count_row is None or int(count_row[0]) == 0:
-                pytest.skip("No ATP matches loaded.")
-        apply_views(conn)
-        yield conn
-    finally:
-        conn.close()
-
-
-@pytest.fixture(scope="module")
-def atp_directory(db_conn: psycopg.Connection) -> pd.DataFrame:
+def atp_directory(pg_analytics_conn: psycopg.Connection) -> pd.DataFrame:
     """Fetch the ATP player directory once for reuse across DB integration tests."""
-    return fetch_player_directory(db_conn, tour="atp", min_matches=1)
+    return fetch_player_directory(pg_analytics_conn, tour="atp", min_matches=1)
 
 
 def test_fetch_tour_overview_and_player_directory(
-    db_conn: psycopg.Connection,
+    pg_analytics_conn: psycopg.Connection,
     atp_directory: pd.DataFrame,
 ) -> None:
-    tours = fetch_available_tours(db_conn)
+    tours = fetch_available_tours(pg_analytics_conn)
     assert "atp" in tours
 
-    overview = fetch_tour_overview(db_conn, tour="atp")
+    overview = fetch_tour_overview(pg_analytics_conn, tour="atp")
     assert overview.tour == "atp"
     assert overview.total_matches > 0
     assert overview.total_players > 0
@@ -238,7 +212,7 @@ def test_fetch_tour_overview_and_player_directory(
 
 
 def test_fetch_player_career_stats_and_elo_history(
-    db_conn: psycopg.Connection,
+    pg_analytics_conn: psycopg.Connection,
     atp_directory: pd.DataFrame,
 ) -> None:
     nadal_rows = atp_directory[atp_directory["player_name"] == "Rafael Nadal"]
@@ -246,12 +220,12 @@ def test_fetch_player_career_stats_and_elo_history(
         pytest.skip("Rafael Nadal not present in loaded dataset.")
     nadal_id = int(nadal_rows.iloc[0]["player_id"])
 
-    career = fetch_player_career_stats(db_conn, nadal_id, tour="atp")
+    career = fetch_player_career_stats(pg_analytics_conn, nadal_id, tour="atp")
     assert not career.empty
     assert career.iloc[0]["surface"] == "All"
     assert "Clay" in set(career["surface"])
 
-    history = fetch_player_elo_history(db_conn, nadal_id, tour="atp")
+    history = fetch_player_elo_history(pg_analytics_conn, nadal_id, tour="atp")
     assert not history.empty
     assert set(history["result"].unique()).issubset({"W", "L"})
     assert history["tourney_date"].is_monotonic_increasing
@@ -260,7 +234,7 @@ def test_fetch_player_career_stats_and_elo_history(
 
 
 def test_fetch_head_to_head_orientation_and_matches(
-    db_conn: psycopg.Connection,
+    pg_analytics_conn: psycopg.Connection,
     atp_directory: pd.DataFrame,
 ) -> None:
     nadal_rows = atp_directory[atp_directory["player_name"] == "Rafael Nadal"]
@@ -271,8 +245,8 @@ def test_fetch_head_to_head_orientation_and_matches(
     nadal_id = int(nadal_rows.iloc[0]["player_id"])
     djokovic_id = int(djokovic_rows.iloc[0]["player_id"])
 
-    summary_nd = fetch_head_to_head_summary(db_conn, nadal_id, djokovic_id, tour="atp")
-    summary_dn = fetch_head_to_head_summary(db_conn, djokovic_id, nadal_id, tour="atp")
+    summary_nd = fetch_head_to_head_summary(pg_analytics_conn, nadal_id, djokovic_id, tour="atp")
+    summary_dn = fetch_head_to_head_summary(pg_analytics_conn, djokovic_id, nadal_id, tour="atp")
 
     assert summary_nd.iloc[0]["surface"] == "All"
     assert summary_dn.iloc[0]["surface"] == "All"
@@ -284,14 +258,14 @@ def test_fetch_head_to_head_orientation_and_matches(
         summary_dn.iloc[0]["player_a_win_pct"]
     ) == pytest.approx(1.0)
 
-    matches_nd = fetch_head_to_head_matches(db_conn, nadal_id, djokovic_id, tour="atp")
-    matches_dn = fetch_head_to_head_matches(db_conn, djokovic_id, nadal_id, tour="atp")
+    matches_nd = fetch_head_to_head_matches(pg_analytics_conn, nadal_id, djokovic_id, tour="atp")
+    matches_dn = fetch_head_to_head_matches(pg_analytics_conn, djokovic_id, nadal_id, tour="atp")
     assert len(matches_nd) == len(matches_dn)
     assert len(matches_nd) > 0
     assert matches_nd["tourney_date"].is_monotonic_increasing
     assert (matches_nd["player_a_won"] == ~matches_dn["player_a_won"]).all()
 
     with pytest.raises(ValueError, match="two distinct"):
-        fetch_head_to_head_summary(db_conn, nadal_id, nadal_id, tour="atp")
+        fetch_head_to_head_summary(pg_analytics_conn, nadal_id, nadal_id, tour="atp")
     with pytest.raises(ValueError, match="two distinct"):
-        fetch_head_to_head_matches(db_conn, nadal_id, nadal_id, tour="atp")
+        fetch_head_to_head_matches(pg_analytics_conn, nadal_id, nadal_id, tour="atp")
