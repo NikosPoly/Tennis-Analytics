@@ -34,11 +34,13 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from tennis_analytics.db import PROJECT_ROOT
-from tennis_analytics.elo import (
+from tennis_analytics.elo import expected_win_probability
+from tennis_analytics.metrics import (
     binary_accuracy,
     binary_brier_score,
     binary_log_loss,
-    expected_win_probability,
+    calibration_curve_table,
+    expected_calibration_error,
 )
 from tennis_analytics.prediction.features import (
     ALL_FEATURE_COLUMNS,
@@ -142,65 +144,6 @@ def split_dataset_by_season(
         name: dataset.loc[dataset["season"].between(start, end)].reset_index(drop=True)
         for name, start, end in config.as_tuples()
     }
-
-
-def expected_calibration_error(
-    y_true: Sequence[int] | np.ndarray | pd.Series,
-    y_prob: Sequence[float] | np.ndarray | pd.Series,
-    *,
-    n_bins: int = 10,
-) -> float:
-    """Compute weighted Expected Calibration Error (ECE) over equal-width bins."""
-    if n_bins <= 0:
-        raise ValueError("n_bins must be positive.")
-    y = np.asarray(y_true, dtype=np.float64)
-    p = np.asarray(y_prob, dtype=np.float64)
-    if len(y) != len(p) or len(y) == 0:
-        raise ValueError("y_true and y_prob must be non-empty and have identical length.")
-
-    edges = np.linspace(0.0, 1.0, n_bins + 1)
-    ece = 0.0
-    n_total = len(y)
-    for idx in range(n_bins):
-        lo, hi = edges[idx], edges[idx + 1]
-        if idx == n_bins - 1:
-            mask = (p >= lo) & (p <= hi)
-        else:
-            mask = (p >= lo) & (p < hi)
-        count = int(mask.sum())
-        if count > 0:
-            ece += (count / n_total) * abs(float(y[mask].mean()) - float(p[mask].mean()))
-    return float(ece)
-
-
-def calibration_curve_table(
-    y_true: Sequence[int] | np.ndarray | pd.Series,
-    y_prob: Sequence[float] | np.ndarray | pd.Series,
-    *,
-    n_bins: int = 10,
-) -> pd.DataFrame:
-    """Return reliability bin summary (predicted mean, observed win rate, count)."""
-    if n_bins <= 0:
-        raise ValueError("n_bins must be positive.")
-    y = np.asarray(y_true, dtype=np.float64)
-    p = np.asarray(y_prob, dtype=np.float64)
-    edges = np.linspace(0.0, 1.0, n_bins + 1)
-    rows: list[dict[str, float | int]] = []
-    for idx in range(n_bins):
-        lo, hi = float(edges[idx]), float(edges[idx + 1])
-        mask = (p >= lo) & (p <= hi) if idx == n_bins - 1 else (p >= lo) & (p < hi)
-        count = int(mask.sum())
-        if count > 0:
-            rows.append(
-                {
-                    "bin_lower": lo,
-                    "bin_upper": hi,
-                    "n_matches": count,
-                    "mean_predicted": float(p[mask].mean()),
-                    "observed_rate": float(y[mask].mean()),
-                }
-            )
-    return pd.DataFrame(rows)
 
 
 class SymmetricLogisticModel:
