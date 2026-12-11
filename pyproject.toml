@@ -9,6 +9,7 @@ description = "End-to-end professional tennis data pipeline, PostgreSQL analytic
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "numpy",
     "pandas",
     "psycopg[binary]",
     "python-dotenv",
@@ -24,7 +25,6 @@ eda = [
     "jupyterlab",
 ]
 ml = [
-    "numpy",
     "scikit-learn",
     "lightgbm",
     "joblib",
