@@ -9,14 +9,17 @@ from typing import TYPE_CHECKING
 import pandas as pd
 import streamlit as st
 
+from components import (
+    fmt_elo,
+    format_inactive_player_notes,
+    render_player_pair_selector,
+)
 from data import get_model_artifact_path, get_prediction_resources
 from tennis_analytics.analytics import (
     TOURNEY_LEVEL_LABELS,
     allowed_surfaces_for_level,
     default_best_of_for_level,
     format_feature_label,
-    format_month_year,
-    is_player_inactive,
 )
 from tennis_analytics.charts import (
     build_drivers_chart,
@@ -29,23 +32,6 @@ if TYPE_CHECKING:
     from tennis_analytics.prediction.inference import MatchPrediction
 
 LEVEL_OPTIONS: tuple[str, ...] = ("G", "M", "A", "F", "O", "D")
-
-
-def _pick_default_label(
-    directory: pd.DataFrame,
-    preferred_names: tuple[str, ...],
-    fallback_idx: int,
-) -> str:
-    names = directory["player_name"].tolist()
-    labels = directory["display_label"].tolist()
-    for name in preferred_names:
-        if name in names:
-            return labels[names.index(name)]
-    return labels[min(fallback_idx, len(labels) - 1)]
-
-
-def _fmt_elo(val: float | None) -> str:
-    return "—" if val is None else f"{val:.1f}"
 
 
 def _build_snapshot_table(prediction: MatchPrediction) -> pd.DataFrame:
@@ -69,14 +55,14 @@ def _build_snapshot_table(prediction: MatchPrediction) -> pd.DataFrame:
     rows = [
         {
             "Metric": "Overall Elo",
-            prediction.player_a_name: _fmt_elo(prediction.player_a_overall_elo),
-            prediction.player_b_name: _fmt_elo(prediction.player_b_overall_elo),
+            prediction.player_a_name: fmt_elo(prediction.player_a_overall_elo),
+            prediction.player_b_name: fmt_elo(prediction.player_b_overall_elo),
             "Diff (A − B)": f"{prediction.player_a_overall_elo - prediction.player_b_overall_elo:+.1f}",
         },
         {
             "Metric": f"{surf_label} Elo",
-            prediction.player_a_name: _fmt_elo(prediction.player_a_surface_elo),
-            prediction.player_b_name: _fmt_elo(prediction.player_b_surface_elo),
+            prediction.player_a_name: fmt_elo(prediction.player_a_surface_elo),
+            prediction.player_b_name: fmt_elo(prediction.player_b_surface_elo),
             "Diff (A − B)": surf_diff,
         },
         {
@@ -170,38 +156,14 @@ def render_matchup_predictor(
         )
         return
 
-    labels = directory["display_label"].tolist()
-    key_a = f"pred_player_a_{tour}"
-    key_b = f"pred_player_b_{tour}"
-
-    if key_a not in st.session_state or st.session_state[key_a] not in labels:
-        st.session_state[key_a] = _pick_default_label(
-            directory, ("Jannik Sinner", "Novak Djokovic"), 0
-        )
-    if key_b not in st.session_state or st.session_state[key_b] not in labels:
-        st.session_state[key_b] = _pick_default_label(
-            directory, ("Carlos Alcaraz", "Rafael Nadal"), 1
-        )
-
-    def _swap_players() -> None:
-        st.session_state[key_a], st.session_state[key_b] = (
-            st.session_state[key_b],
-            st.session_state[key_a],
-        )
-
     # Player selectors & swap button.
-    col_a, col_swap, col_b = st.columns([5, 1.3, 5], vertical_alignment="bottom")
-    with col_a:
-        label_a = st.selectbox("Player A", options=labels, key=key_a)
-    with col_swap:
-        st.button(
-            "⇄ Swap",
-            on_click=_swap_players,
-            width="stretch",
-            key=f"pred_swap_{tour}",
-        )
-    with col_b:
-        label_b = st.selectbox("Player B", options=labels, key=key_b)
+    pair = render_player_pair_selector(
+        directory,
+        tour=tour,
+        key_prefix="pred",
+        default_a=("Jannik Sinner", "Novak Djokovic"),
+        default_b=("Carlos Alcaraz", "Rafael Nadal"),
+    )
 
     # Match context controls (two-way synced to modern ATP rules + valid surfaces per level).
     key_surface = f"pred_surface_{tour}"
@@ -278,10 +240,8 @@ def render_matchup_predictor(
             int(best_of) if best_of in (3, 5) else default_best_of_for_level(tourney_level)
         )
 
-    row_a = directory[directory["display_label"] == label_a].iloc[0]
-    row_b = directory[directory["display_label"] == label_b].iloc[0]
-    pid_a = int(row_a["player_id"])
-    pid_b = int(row_b["player_id"])
+    row_a, row_b = pair.row_a, pair.row_b
+    pid_a, pid_b = pair.pid_a, pair.pid_b
 
     if pid_a == pid_b:
         st.info("Select two different players to generate a matchup prediction.")
@@ -334,15 +294,11 @@ def render_matchup_predictor(
     st.markdown("---")
 
     ref_date = latest_tourney_date or prediction.match_date
-    inactive_players: list[str] = []
-    if is_player_inactive(row_a["last_match_date"], ref_date):
-        inactive_players.append(
-            f"**{prediction.player_a_name}** (last tour match: {format_month_year(row_a['last_match_date'])})"
-        )
-    if is_player_inactive(row_b["last_match_date"], ref_date):
-        inactive_players.append(
-            f"**{prediction.player_b_name}** (last tour match: {format_month_year(row_b['last_match_date'])})"
-        )
+    inactive_players = format_inactive_player_notes(
+        (prediction.player_a_name, row_a["last_match_date"]),
+        (prediction.player_b_name, row_b["last_match_date"]),
+        reference_date=ref_date,
+    )
     if inactive_players:
         st.info(
             "Inactive / retired player notice: "
