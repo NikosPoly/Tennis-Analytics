@@ -59,4 +59,14 @@ Detailed findings, overrides, and profile comparison moved to [player_audit.md](
 - **Profile complementarity:** Zero true `R`/`L` hand conflicts once `Martin Damm Sr` (`D214 → 210013`) and `Miloslav Mecir Jr` (`MF36 → 105080`) are separated; Sackmann adds **`+255`** known hands + exact `dob`/`wikidata_id`, while TML adds **`+111`** heights, **`+79`** known hands, 3-decimal `age`, and official 4-char ATP IDs for `2026+` compatibility.
 - **Early match-overlap preview (`2000–2025`):** `77,850` Sackmann vs. `77,953` TML rows (`+103` net, `83` in `2016–2018`); `76,231` (`97.9%`) already align on compact `(year, winner_name, loser_name)` before applying the verified player bridge.
 
+## 6. Match-to-Match Overlap & Outcome Agreement (`2000–2025`)
+
+Detailed findings, source-only match tables, and hidden player-ID mismatches moved to [match_overlap_audit.md](match_overlap_audit.md) (paired with `match_overlap_audit.ipynb`):
+
+- **1-to-1 overlap (`2000–2025`):** **`77,847 / 77,850` (`99.996%`)** of Sackmann rows align 1-to-1 with TML (`77,742` direct + `104` mirror pairs unmasked from hidden player-ID mismatches + `1` reversed walkover).
+- **Winner reversals:** Only **`1` match in 26 years** (`2024 Paris Olympics`, `Struff` vs. `Moutet` `W/O` — **TML is right**, Moutet won by walkover). **Zero** winner disagreements on any played match!
+- **True source-only matches:** Only **`1` genuine completed match** in Sackmann is missing from TML across 26 years (`2005 Davis Cup G2 PO: GHA vs GEO`), plus `2` `2025 ESA vs ROU` rows (1 Sackmann duplicate bug + 1 abandoned dead rubber). TML adds **`106` true TML-only matches** (`95` Davis Cup mostly in `2016–2018`, `6` `2023 Laver Cup`, and `5` regular tour/United Cup including `2025 United Cup` `Shevchenko def. Masur`).
+- **Bonus player discovery:** Even the last `2` historical unmatched TML players (`T234`, `KH43`) exist in `atp_players.csv` (**`100.00%`** `2000–2025` player coverage), and unmasking the `103` mirror pairs exposed ~30 duplicate player IDs inside Sackmann's `atp_players.csv` (e.g., `Martin Landaluce`, `Coleman Wong`, `Daniel Vallejo`) plus `2` rare single-source misattributions (`2022 Davis Cup` `Seong Chan Hong` mislabeled `Tung-Lin Wu` in TML; `2023 Roland Garros` `Emilio Nava` mislabeled `Eduardo Nava` in Sackmann).
+
+
 
