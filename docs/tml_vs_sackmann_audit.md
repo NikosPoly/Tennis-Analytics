@@ -1,12 +1,11 @@
 # TML vs. Sackmann Dataset Audit Report (`2000–2026`)
 
-> **Scope:** Strictly read-only, evidence-first comparison of **Jeff Sackmann's ATP archive** (`data/raw/atp/atp_matches_YYYY.csv`, `atp_players.csv`) against **TennisMyLife / TML** (`data/raw/tml/YYYY.csv`) across **27 seasons (`2000–2026`)** — `26` overlapping seasons (`2000–2025`) plus `2026` (where Sackmann mirrors freeze around May 2026 while TML continues live updates).
+> **Purpose:** Consolidated empirical evidence report and bug catalog from the read-only `2000–2026` comparison of **Jeff Sackmann's ATP archive** (`data/raw/atp/atp_matches_YYYY.csv`, `atp_players.csv`) against **TennisMyLife / TML** (`data/raw/tml/YYYY.csv`) — `26` overlapping seasons (`2000–2025`) plus `2026` (where Sackmann mirrors freeze around May 2026 while TML continues live updates). Directly backs the actionable column plan in [milestone_7_5_reconciliation_plan.md](milestone_7_5_reconciliation_plan.md).
 >
 > **Backing reproducible audit notebooks (`scripts/audit/`):**
-> - [scripts/audit/indoor_inspection.ipynb](../scripts/audit/indoor_inspection.ipynb) — `indoor` column (`2000–2026`)
-> - [scripts/audit/player_audit.ipynb](../scripts/audit/player_audit.ipynb) — players & biographical profiles (`2000–2026`)
-> - [scripts/audit/match_overlap_audit.ipynb](../scripts/audit/match_overlap_audit.ipynb) — 1-to-1 match alignment (`2000–2025`)
-> - [scripts/audit/columns_full_audit.ipynb](../scripts/audit/columns_full_audit.ipynb) — all remaining column groups (`2000–2025`)
+> - [scripts/audit/indoor_inspection.ipynb](../scripts/audit/indoor_inspection.ipynb) — TML-only `indoor` column (`2000–2026`)
+> - [scripts/audit/player_audit.ipynb](../scripts/audit/player_audit.ipynb) — `atp_players.csv` cross-walk & biographical profiles (`2000–2026`)
+> - [scripts/audit/match_overlap_audit.ipynb](../scripts/audit/match_overlap_audit.ipynb) — 1-to-1 match alignment, reversals, source-only matches & duplicate Sackmann IDs (`2000–2025`)
 > - [scripts/audit/column_decisions.ipynb](../scripts/audit/column_decisions.ipynb) — complete 49-shared-column comparison, real-diff patterns & `SvGms` ground-truth baseline (`2000–2025`)
 
 ---

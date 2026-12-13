@@ -1,6 +1,6 @@
 # Milestone 7.5 — Reconciled Dataset Column Plan (`2000–2026+`)
 
-Concise reference blueprint for building the reconciled ATP dataset from **Jeff Sackmann** (`data/raw/atp/`) and **TennisMyLife / TML** (`data/raw/tml/`), based on the empirical findings in [tml_vs_sackmann_audit.md](tml_vs_sackmann_audit.md) and [column_decisions.ipynb](../scripts/audit/column_decisions.ipynb).
+> **Purpose:** Actionable 50-column reconciliation blueprint for Milestone 7.5 — specifies which source (**Sackmann** vs. **TML**) owns each column, cross-backfill rules, player/nationality history handling, and explicit conflict logging. Backed by the empirical findings in [tml_vs_sackmann_audit.md](tml_vs_sackmann_audit.md) and the 4 audit notebooks under `scripts/audit/` (`indoor_inspection.ipynb`, `player_audit.ipynb`, `match_overlap_audit.ipynb`, `column_decisions.ipynb`).
 
 ---
 
