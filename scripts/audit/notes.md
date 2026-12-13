@@ -68,5 +68,15 @@ Detailed findings, source-only match tables, and hidden player-ID mismatches mov
 - **True source-only matches:** Only **`1` genuine completed match** in Sackmann is missing from TML across 26 years (`2005 Davis Cup G2 PO: GHA vs GEO`), plus `2` `2025 ESA vs ROU` rows (1 Sackmann duplicate bug + 1 abandoned dead rubber). TML adds **`106` true TML-only matches** (`95` Davis Cup mostly in `2016–2018`, `6` `2023 Laver Cup`, and `5` regular tour/United Cup including `2025 United Cup` `Shevchenko def. Masur`).
 - **Bonus player discovery:** Even the last `2` historical unmatched TML players (`T234`, `KH43`) exist in `atp_players.csv` (**`100.00%`** `2000–2025` player coverage), and unmasking the `103` mirror pairs exposed ~30 duplicate player IDs inside Sackmann's `atp_players.csv` (e.g., `Martin Landaluce`, `Coleman Wong`, `Daniel Vallejo`) plus `2` rare single-source misattributions (`2022 Davis Cup` `Seong Chan Hong` mislabeled `Tung-Lin Wu` in TML; `2023 Roland Garros` `Emilio Nava` mislabeled `Eduardo Nava` in Sackmann).
 
+## 7. Full Remaining Column-Group Audit (`2000–2025`)
+
+Detailed findings across all `77,742` aligned matches moved to [columns_full_audit.md](columns_full_audit.md) (paired with `columns_full_audit.ipynb`), and the full consolidated report across all 5 audit stages is in [docs/tml_vs_sackmann_audit.md](../../docs/tml_vs_sackmann_audit.md):
+
+- **Tournament metadata (`2000–2025`):** **Sackmann** wins `surface` (`86` more populated rows, `0` TML-only fills, `33` disagreements across only `9` DC ties) and strict 1-date-per-tournament `tourney_date` (`0` vs. `7` multi-date IDs); **TML** wins `tourney_level` by a landslide (`250`/`500` clean all the way back to `2000`, all `7` Olympics labeled `O`, and `F` strictly ATP Finals `15/yr`).
+- **Match context (`2000–2025`):** `round` (`99.84%`) and `best_of` (`99.81%`) nearly identical; `minutes` agrees `99.43%` when both valid, TML has `0` invalid `<=0` values and fills **`+1,836`** missing Sackmann durations (though Sackmann has real durations in `2001–2002 Dusseldorf` where TML used constant placeholders `90`/`104`).
+- **18 Serve/BP stats (`2000–2025`):** `98.64%` have all 18 columns **100% identical** (`69,618 / 70,579`); combining both recovers **`+603`** full box scores (`+481` Sackmann-only, `+122` TML-only). On impossible serve-math checks, **TML is actually cleaner than Sackmann** (`5` vs. `13` anomalous rows; `0` vs. `4` on `2ndWon + df > svpt - 1stIn`).
+- **Match-time snapshots (`2000–2025`):** `rank` (`99.2–99.3%`), `rank_points` (`99.6%`), `seed` (`99.995%`), and `entry` (`99.8%` once uppercased) closely align; Sackmann has higher fill on `seed`/`entry`, while both backfill minor gaps on `rank`/`rank_points`.
+
+
 
 
