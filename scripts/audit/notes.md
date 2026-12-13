@@ -44,3 +44,11 @@ Tracked in `scripts/audit/indoor_inspection.ipynb`:
   - Strong point in TML's favor — `indoor` is clean and virtually 100% populated across all regular ATP tournaments (`2000–2026`), and cleanly belongs at the `tournaments` level once those 4 single-event quirks are normalized.
   - No manual lookup is needed for regular tournaments (just simple intra-`tourney_id` propagation/majority cleanup). Leaving the `1,909` unknown Davis Cup ties as `NULL` is the right call (consistent with how unknown Davis Cup `surface` is handled).
 
+## 4. Tournament Columns Comparison (`2025` Snapshot)
+
+Detailed findings, verified anomalies, and provisional column scorecard moved to [tournament_columns_2025.md](tournament_columns_2025.md) (paired with `tournament_columns_comparison.ipynb`):
+
+- **High-level takeaway (`2025` only, provisional):** All `141` events match once labeling conventions are aligned. **Sackmann** is slightly cleaner on most shared columns (`tourney_id`, `surface` `2–0` on DC diffs, `draw_size`, `tourney_date`), while **TML** adds the two biggest extra signals (`indoor` and `250`/`500` in `tourney_level`).
+- **Key anomalies flagged for follow-up:** TML mislabeled `AUT vs FIN` and `CYP vs THA` as `Hard` instead of `Clay`, left `16` WG2-PO `draw_size` rows missing, and split WG2 rubbers into separate `tourney_id`s; Sackmann has `5` rows on `ESA vs ROU` (vs. `3` completed singles) and `24` vs. `25` on `United Cup`. Subject to revision once `2000–2024` and match/player/stat columns are audited.
+
+
