@@ -51,4 +51,12 @@ Detailed findings, verified anomalies, and provisional column scorecard moved to
 - **High-level takeaway (`2025` only, provisional):** All `141` events match once labeling conventions are aligned. **Sackmann** is slightly cleaner on most shared columns (`tourney_id`, `surface` `2–0` on DC diffs, `draw_size`, `tourney_date`), while **TML** adds the two biggest extra signals (`indoor` and `250`/`500` in `tourney_level`).
 - **Key anomalies flagged for follow-up:** TML mislabeled `AUT vs FIN` and `CYP vs THA` as `Hard` instead of `Clay`, left `16` WG2-PO `draw_size` rows missing, and split WG2 rubbers into separate `tourney_id`s; Sackmann has `5` rows on `ESA vs ROU` (vs. `3` completed singles) and `24` vs. `25` on `United Cup`. Subject to revision once `2000–2024` and match/player/stat columns are audited.
 
+## 5. Player Cross-Walk & Profile Attributes Audit (`2000–2026`)
+
+Detailed findings, overrides, and profile comparison moved to [player_audit.md](player_audit.md) (paired with `player_audit.ipynb`):
+
+- **Coverage (`2,816` distinct TML players):** **`2,810 / 2,816` (`99.79%`)** confirmed in Sackmann's `atp_players.csv` (`2,763` auto-matched + `47` spelling variants verified via shared `2000–2025` matches). Only **`6`** (`1` match each) were not matched: `4` brand-new `2026` debutants + `2` historical (`2000`, `2008`).
+- **Profile complementarity:** Zero true `R`/`L` hand conflicts once `Martin Damm Sr` (`D214 → 210013`) and `Miloslav Mecir Jr` (`MF36 → 105080`) are separated; Sackmann adds **`+255`** known hands + exact `dob`/`wikidata_id`, while TML adds **`+111`** heights, **`+79`** known hands, 3-decimal `age`, and official 4-char ATP IDs for `2026+` compatibility.
+- **Early match-overlap preview (`2000–2025`):** `77,850` Sackmann vs. `77,953` TML rows (`+103` net, `83` in `2016–2018`); `76,231` (`97.9%`) already align on compact `(year, winner_name, loser_name)` before applying the verified player bridge.
+
 
