@@ -2,13 +2,11 @@
 
 > **Scope:** Strictly read-only, evidence-first comparison of **Jeff Sackmann's ATP archive** (`data/raw/atp/atp_matches_YYYY.csv`, `atp_players.csv`) against **TennisMyLife / TML** (`data/raw/tml/YYYY.csv`) across **27 seasons (`2000–2026`)** — `26` overlapping seasons (`2000–2025`) plus `2026` (where Sackmann mirrors freeze around May 2026 while TML continues live updates).
 >
-> **Backing notebooks & granular notes:**
-> - [scripts/audit/notes.md](../scripts/audit/notes.md) — master index
+> **Backing reproducible audit notebooks (`scripts/audit/`):**
 > - [scripts/audit/indoor_inspection.ipynb](../scripts/audit/indoor_inspection.ipynb) — `indoor` column (`2000–2026`)
-> - [scripts/audit/tournament_columns_2025.md](../scripts/audit/tournament_columns_2025.md) & [tournament_columns_comparison.ipynb](../scripts/audit/tournament_columns_comparison.ipynb) — `2025` deep-dive
-> - [scripts/audit/player_audit.md](../scripts/audit/player_audit.md) & [player_audit.ipynb](../scripts/audit/player_audit.ipynb) — players & biographical profiles (`2000–2026`)
-> - [scripts/audit/match_overlap_audit.md](../scripts/audit/match_overlap_audit.md) & [match_overlap_audit.ipynb](../scripts/audit/match_overlap_audit.ipynb) — 1-to-1 match alignment (`2000–2025`)
-> - [scripts/audit/columns_full_audit.md](../scripts/audit/columns_full_audit.md) & [columns_full_audit.ipynb](../scripts/audit/columns_full_audit.ipynb) — all remaining columns (`2000–2025`)
+> - [scripts/audit/player_audit.ipynb](../scripts/audit/player_audit.ipynb) — players & biographical profiles (`2000–2026`)
+> - [scripts/audit/match_overlap_audit.ipynb](../scripts/audit/match_overlap_audit.ipynb) — 1-to-1 match alignment (`2000–2025`)
+> - [scripts/audit/columns_full_audit.ipynb](../scripts/audit/columns_full_audit.ipynb) — all remaining column groups (`2000–2025`)
 
 ---
 
@@ -116,9 +114,22 @@
 
 ---
 
-## 8. Next Step — Architecture & Reconciliation Approach (Pending Decision)
+## 8. Milestone 7.5 Strategy Notes (In Progress)
 
-With all empirical evidence across `2000–2026` documented above, the next step is deciding the exact ingestion & reconciliation strategy for **Milestone 7.5** (e.g., canonical player ID scheme, `2000–2025` reconciliation pipeline vs. pure TML + targeted patches, Davis Cup `tourney_id` normalization, and PostgreSQL schema updates for `indoor` / `atp_id` / `250`–`500` levels) before updating `docs/roadmap.md` and opening an implementation branch.
+### 8.1 Players (`atp_players.csv` + TML Enrichment)
+- **Biographical base:** Keep Sackmann's `atp_players.csv` as the master biographical baseline (preserves exact `dob`, `wikidata_id`, and `+255` known `hand` values).
+- **Enrich from TML:**
+  - Attach TML's official 4-char ATP ID (`atp_id`, e.g., `D643`, `S0AG`) to each matched player so `2026+` TML matches join seamlessly with `2000–2025` history.
+  - Backfill missing Sackmann profile fields from TML (`+111` `height`, `+79` `hand`) without overwriting valid Sackmann values.
+  - Append any new players appearing in TML that are not in `atp_players.csv` (`4` debutants so far in `2026`, plus future `2026+` newcomers).
+- **Identity cleanup:** Apply the verified Commit 3–4 cross-walk overrides (including the `2` father–son fixes `D214`/`MF36`) and collapse Sackmann's ~30 duplicate numeric player IDs (e.g., `Martin Landaluce`, `Coleman Wong`, `Daniel Vallejo`) to a single canonical player identity.
+
+### 8.2 Reconciled `2000–2025` Dataset + `2026+` TML Pipeline
+- **Two-era design:**
+  - **`2000–2025` (reconciled historical dataset):** Build a single clean, reproducible dataset derived from **both** Sackmann and TML (never modifying `data/raw/`), checking and validating **every column group step by step** before locking each rule in:
+    1. **Match universe:** Start from the deduplicated union of real completed/recorded matches (`77,847` shared + `106` TML-only + `1` Sackmann-only `2005` DC match; drop Sackmann's `2025 ESA vs ROU` duplicate row and patch the `2024 Paris Olympics` inverted walkover + the `2` single-source player misattributions).
+    2. **Column-by-column selection & backfill:** Apply the empirical winners from Section 6 one column group at a time (e.g., TML `tourney_level` + `indoor`; Sackmann `surface` + Davis Cup `tourney_id` style + `tourney_date`; Sackmann `minutes` with TML `>0` backfill; merged `18` serve stats with math-invariant guard; cross-backfilled `rank`/`rank_points`/`seed`/`entry`).
+  - **`2026+` (live TML feed):** Ingest directly from TML (`data/raw/tml/2026.csv` onward) into the exact same normalized schema (`indoor`, `250`/`500`/`O` levels, normalized Davis Cup `tourney_id`s, and the shared player identity table from Section 8.1).
 
 ---
 
