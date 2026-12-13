@@ -155,22 +155,9 @@ Backed by [scripts/audit/column_decisions.ipynb](../scripts/audit/column_decisio
 
 ---
 
-## 8. Milestone 7.5 Strategy Notes (In Progress)
+## 8. Milestone 7.5 Strategy & Column Plan
 
-### 8.1 Players (`atp_players.csv` + TML Enrichment)
-- **Biographical base:** Keep Sackmann's `atp_players.csv` as the master biographical baseline (preserves exact `dob`, `wikidata_id`, and `+255` known `hand` values).
-- **Enrich from TML:**
-  - Attach TML's official 4-char ATP ID (`atp_id`, e.g., `D643`, `S0AG`) to each matched player so `2026+` TML matches join seamlessly with `2000–2025` history.
-  - Backfill missing Sackmann profile fields from TML (`+111` `height`, `+79` `hand`) without overwriting valid Sackmann values.
-  - Append any new players appearing in TML that are not in `atp_players.csv` (`4` debutants so far in `2026`, plus future `2026+` newcomers).
-- **Identity cleanup:** Apply the verified Commit 3–4 cross-walk overrides (including the `2` father–son fixes `D214`/`MF36`) and collapse Sackmann's ~30 duplicate numeric player IDs (e.g., `Martin Landaluce`, `Coleman Wong`, `Daniel Vallejo`) to a single canonical player identity.
-
-### 8.2 Reconciled `2000–2025` Dataset + `2026+` TML Pipeline
-- **Two-era design:**
-  - **`2000–2025` (reconciled historical dataset):** Build a single clean, reproducible dataset derived from **both** Sackmann and TML (never modifying `data/raw/`), checking and validating **every column group step by step** before locking each rule in:
-    1. **Match universe:** Start from the deduplicated union of real completed/recorded matches (`77,847` shared + `106` TML-only + `1` Sackmann-only `2005` DC match; drop Sackmann's `2025 ESA vs ROU` duplicate row and patch the `2024 Paris Olympics` inverted walkover + the `2` single-source player misattributions).
-    2. **Column-by-column selection & backfill:** Apply the empirical winners from Section 6 one column group at a time (e.g., TML `tourney_level` + `indoor`; Sackmann `surface` + Davis Cup `tourney_id` style + `tourney_date`; Sackmann `minutes` with TML `>0` backfill; merged `18` serve stats with math-invariant guard; cross-backfilled `rank`/`rank_points`/`seed`/`entry`).
-  - **`2026+` (live TML feed):** Ingest directly from TML (`data/raw/tml/2026.csv` onward) into the exact same normalized schema (`indoor`, `250`/`500`/`O` levels, normalized Davis Cup `tourney_id`s, and the shared player identity table from Section 8.1).
+The complete, locked-in **50-column reconciliation blueprint** — covering player enrichment (`atp_players.csv` + TML `atp_id` + `country_history`), per-column primary/backfill rules across all 4 audit buckets, and the explicit conflict-logging workflow — is documented in **[milestone_7_5_reconciliation_plan.md](milestone_7_5_reconciliation_plan.md)**.
 
 ---
 
