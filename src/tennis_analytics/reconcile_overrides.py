@@ -143,6 +143,59 @@ PLAYER_PROFILE_OVERRIDES: dict[str, dict[str, object]] = {}
 # Populated after reviewing nationality switchers in `player_conflicts.csv`.
 COUNTRY_SWITCH_HISTORY: dict[str, str] = {}
 
+# Verified tournament-level `indoor` overrides keyed by canonical `tourney_id`.
+INDOOR_TOURNEY_OVERRIDES: dict[str, str] = {
+    "2003-481": "I",  # Copenhagen 2003: 1-row 'O' typo among 30 'I' rows in TML
+}
+
+# Verified tournament-level `surface` overrides keyed by canonical `tourney_id`.
+# Populated after reviewing the Davis Cup surface conflicts in `match_conflicts_tier1.csv`.
+SURFACE_TOURNEY_OVERRIDES: dict[str, str] = {}
+
+# Verified tournament-level overrides where Sackmann `minutes` should take precedence
+# over TML (e.g. events with constant placeholder durations in TML).
+# Populated after verifying exact `tourney_id`s in `match_conflicts_tier1.csv`.
+MINUTES_PREFER_SACKMANN_TOURNEYS: frozenset[str] = frozenset()
+
+# Cosmetic official ATP tournament name fixes applied to curated `tourney_name`.
+TOURNEY_NAME_FIXES: dict[str, str] = {
+    "Us Open": "US Open",
+}
+
+# Verified Sackmann match exclusions: tuples of
+# `(season, tourney_name_substring_lower, winner_compact_name, loser_compact_name, score_substring_lower)`.
+# Used to drop confirmed non-official / abandoned rows absent from ATP/TML.
+SACKMANN_MATCH_EXCLUSIONS: tuple[tuple[int, str, str, str, str], ...] = (
+    # 2025 Davis Cup WG2 R1 ESA vs ROU: unfinished abandoned dead rubber
+    (2025, "esa vs rou", "gabrielghetu", "juancarlosfuentesvasquez", "abd"),
+)
+
+# Verified Sackmann inverted winner/loser bugs to swap before match alignment:
+# tuples of `(season, tourney_name_substring_lower, sack_winner_compact, sack_loser_compact)`.
+SACKMANN_WINNER_LOSER_SWAPS: tuple[tuple[int, str, str, str], ...] = (
+    # 2024 Paris Olympics R1 W/O: Moutet advanced (Struff withdrew); Sackmann inverted W/L.
+    (2024, "olympics", "janlennardstruff", "corentinmoutet"),
+)
+
+# Verified Sackmann per-match player attribution fixes applied before alignment:
+# tuples of `(season, tourney_name_substring_lower, wrong_sackmann_id, correct_sackmann_id)`.
+SACKMANN_MATCH_PLAYER_FIXES: tuple[tuple[int, str, int, int], ...] = (
+    # 2023 Roland Garros: Emilio Nava (207182) was misattributed to brother Eduardo Nava (124013).
+    (2023, "roland garros", 124013, 207182),
+)
+
+# Verified TML per-match player attribution fixes applied before alignment:
+# tuples of `(season, tourney_name_substring_lower, wrong_tml_id, correct_sackmann_id)`.
+# The replacement canonical `atp_id` and bio fields are resolved from the curated players table.
+TML_MATCH_PLAYER_FIXES: tuple[tuple[int, str, str, int], ...] = (
+    # 2022 Davis Cup Finals RR (KOR ties): Seong Chan Hong (111805, KOR) was misattributed to W857 Tung-Lin Wu (TPE).
+    (2022, "kor", "W857", 111805),
+)
+
+# Verified per-match field overrides keyed by `(tourney_id, winner_atp_id, loser_atp_id)`.
+# Populated in Commit 4 after reviewing `match_conflicts_tier1.csv`.
+MATCH_FIELD_OVERRIDES: dict[tuple[str, str, str], dict[str, object]] = {}
+
 
 def normalize_ioc_code(code: object) -> str | None:
     """Return an uppercase canonical IOC/ATP 3-letter code or None."""
