@@ -455,3 +455,121 @@ def test_curate_2026_plus_indoor_propagation_svgms_zero_guard_and_id_aliases() -
 
     cph = res.matches.loc[res.matches["tourney_id"] == "2003-481"].iloc[0]
     assert cph["indoor"] == "I"
+
+
+def test_commit4_overrides_round_aware_dedup_entry_aliases_age_and_scores() -> None:
+    players_df = _make_players_df(
+        [
+            {"player_id": 206173, "name_first": "Jannik", "name_last": "Sinner", "hand": "R", "dob": "20010816", "ioc": "ITA", "height": 191},
+            {"player_id": 207989, "name_first": "Carlos", "name_last": "Alcaraz", "hand": "R", "dob": "20030505", "ioc": "ESP", "height": 183},
+            {"player_id": 101495, "name_first": "Miguel", "name_last": "Tobon", "hand": "R", "dob": "20060619", "ioc": "COL", "height": 180},
+            {"player_id": 209226, "name_first": "Adolfo Daniel", "name_last": "Vallejo", "hand": "R", "dob": "20040428", "ioc": "PAR", "height": 180},
+        ]
+    )
+
+    # 1. Same tournament, same winner/loser, same score, DIFFERENT rounds (RR + F) -> NOT dropped as duplicate!
+    tml_rr = _make_tml_row(
+        tourney_id="2024-605", tourney_name="ATP Finals", tourney_level="F", surface="Hard",
+        tourney_date=20241110, match_num=1, round="RR", score="6-4 6-4", best_of=3,
+        winner_entry="WC", loser_entry="LL",
+    )
+    tml_f = _make_tml_row(
+        tourney_id="2024-605", tourney_name="ATP Finals", tourney_level="F", surface="Hard",
+        tourney_date=20241110, match_num=2, round="F", score="6-4 6-4", best_of=3,
+        winner_entry="SE", loser_entry=None,
+    )
+    sack_rr = _make_sackmann_row(
+        tourney_id="2024-605", tourney_name="ATP Finals", tourney_level="F", surface="Hard",
+        tourney_date=20241110, match_num=1, round="RR", score="6-4 6-4", best_of=3,
+        winner_entry="W", loser_entry="L",  # 1-letter entry typos normalize cleanly to WC / LL!
+    )
+    sack_f = _make_sackmann_row(
+        tourney_id="2024-605", tourney_name="ATP Finals", tourney_level="F", surface="Hard",
+        tourney_date=20241110, match_num=2, round="F", score="6-4 6-4", best_of=3,
+        winner_entry="S", loser_entry=None,  # 1-letter entry typo normalizes cleanly to SE!
+    )
+
+    # 2. Verified DOB recomputation (T133 Miguel Tobon Sr -> 19680622) + AGE_PREFER_TML_TOURNEYS (2007-8996)
+    #    + cosmetic `0-0 RET` == `RET` + missing-RET incomplete score.
+    tml_tobon = _make_tml_row(
+        tourney_id="2001-D010", tourney_name="Davis Cup", tourney_level="D", surface="Clay",
+        tourney_date=20010720, match_num=1, round="RR", score="6-4 RET", best_of=3,
+        winner_id="T133", winner_name="Miguel Tobon", winner_ioc="COL", winner_age=33.08,
+        loser_id="S0AG", loser_name="Jannik Sinner", loser_ioc="ITA", loser_age=20.0,
+    )
+    sack_tobon = _make_sackmann_row(
+        tourney_id="2001-D010", tourney_name="Davis Cup", tourney_level="D", surface="Clay",
+        tourney_date=20010720, match_num=1, round="RR", score="6-4 0-0 RET", best_of=3,
+        winner_id=101495, winner_name="Miguel Tobon", winner_ioc="COL", winner_age=18.0,  # bogus Sackmann age
+        loser_id=206173, loser_name="Jannik Sinner", loser_ioc="ITA", loser_age=20.0,
+    )
+
+    tml_vina = _make_tml_row(
+        tourney_id="2007-8996", tourney_name="Vina del Mar", tourney_level="250", surface="Clay",
+        tourney_date=20070129, match_num=1, round="R32", score="6-2 3-1 RET", best_of=3,
+        winner_age=24.12, loser_age=22.44,
+    )
+    sack_vina = _make_sackmann_row(
+        tourney_id="2007-8996", tourney_name="Vina del Mar", tourney_level="A", surface="Clay",
+        tourney_date=20070129, match_num=1, round="R32", score="6-2 3-1", best_of=3,  # missing RET!
+        winner_age=25.1, loser_age=23.5,  # Sackmann +1.0 yr Vina del Mar bug
+    )
+
+    # 3. 2025-7696 Next Gen date override + DC super-tiebreak [7-10] -> TML [10-7] + Fast4 false RET protection.
+    tml_ng = _make_tml_row(
+        tourney_id="2025-7696", tourney_name="Next Gen ATP Finals", tourney_level="F", surface="Hard",
+        tourney_date=20251222, match_num=1, round="RR", score="4-3(2) 4-3(5) 4-2 RET", best_of=5,
+        winner_id="V0DP", winner_name="Adolfo Daniel Vallejo", winner_ioc="PAR", winner_age=21.64,
+        loser_id="A0E2", loser_name="Carlos Alcaraz", loser_ioc="ESP", loser_age=22.62,
+    )
+    sack_ng = _make_sackmann_row(
+        tourney_id="2025-7696", tourney_name="Next Gen ATP Finals", tourney_level="F", surface="Hard",
+        tourney_date=20251217, match_num=1, round="RR", score="4-3(2) 4-3(5) 4-2", best_of=5,
+        winner_id=209226, winner_name="Adolfo Daniel Vallejo", winner_ioc="PAR", winner_age=20.6,  # V0DP wrong age
+        loser_id=207989, loser_name="Carlos Alcaraz", loser_ioc="ESP", loser_age=22.6,
+    )
+
+    tml_dc_stb = _make_tml_row(
+        tourney_id="2022-D099", tourney_name="Davis Cup", tourney_level="D", surface="Hard",
+        tourney_date=20220916, match_num=1, round="RR", score="6-4 4-6 [10-7]", best_of=3,
+    )
+    sack_dc_stb = _make_sackmann_row(
+        tourney_id="2022-D099", tourney_name="Davis Cup", tourney_level="D", surface="Hard",
+        tourney_date=20220916, match_num=1, round="RR", score="6-4 4-6 [7-10]", best_of=3,
+    )
+
+    tml_df = pd.DataFrame([tml_rr, tml_f, tml_tobon, tml_vina, tml_ng, tml_dc_stb])
+    sack_df = pd.DataFrame([sack_rr, sack_f, sack_tobon, sack_vina, sack_ng, sack_dc_stb])
+
+    p_res = reconcile_players(players_df, tml_df, sackmann_matches_df=sack_df)
+    res = reconcile_matches_2000_2025(sack_df, tml_df, p_res)
+
+    assert res.summary.sackmann_duplicates_dropped == 0
+    assert res.summary.total_curated_matches == 6
+
+    finals = res.matches.loc[res.matches["tourney_id"] == "2024-605"].set_index("round")
+    assert set(finals.index) == {"RR", "F"}
+    assert finals.loc["RR", "winner_entry"] == "WC"
+    assert finals.loc["RR", "loser_entry"] == "LL"
+    assert finals.loc["F", "winner_entry"] == "SE"
+
+    tobon_row = res.matches.loc[res.matches["tourney_id"] == "2001-D010"].iloc[0]
+    assert float(tobon_row["winner_age"]) == 33.1  # recomputed from verified 19680622 DOB
+
+    vina_row = res.matches.loc[res.matches["tourney_id"] == "2007-8996"].iloc[0]
+    assert float(vina_row["winner_age"]) == 24.1  # TML preferred for 2007-8996
+    assert float(vina_row["loser_age"]) == 22.4
+    assert vina_row["score"] == "6-2 3-1 RET"  # TML missing-RET fixed!
+
+    ng_row = res.matches.loc[res.matches["tourney_id"] == "2025-7696"].iloc[0]
+    assert ng_row["tourney_date"] == "20251217"  # TOURNEY_DATE_OVERRIDES applied
+    assert float(ng_row["winner_age"]) == 21.6  # AGE_PREFER_TML_PLAYERS (V0DP) applied
+    assert ng_row["score"] == "4-3(2) 4-3(5) 4-2"  # Fast4 false RET NOT accepted!
+
+    dc_row = res.matches.loc[res.matches["tourney_id"] == "2022-D099"].iloc[0]
+    assert dc_row["score"] == "6-4 4-6 [10-7]"  # TML winner-first super-TB preferred!
+
+    # Only the intentional Fast4 false-RET score disagreement should remain in Tier-1 conflicts.
+    assert len(res.conflicts_tier1) == 1
+    assert res.conflicts_tier1.iloc[0]["tourney_id"] == "2025-7696"
+    assert res.conflicts_tier1.iloc[0]["column"] == "score"

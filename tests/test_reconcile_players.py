@@ -6,10 +6,16 @@ import pandas as pd
 import pytest
 
 from tennis_analytics.reconcile_overrides import (
+    COUNTRY_SWITCH_HISTORY,
+    ENTRY_CODE_ALIASES,
+    INDOOR_TOURNEY_OVERRIDES,
     IOC_CODE_ALIASES,
     PLAYER_ID_OVERRIDES,
+    PLAYER_PROFILE_OVERRIDES,
     SACKMANN_DUPLICATE_ID_MAP,
+    SURFACE_TOURNEY_OVERRIDES,
     TML_ID_ALIASES,
+    TOURNEY_DATE_OVERRIDES,
     canonicalize_sackmann_id,
     normalize_ioc_code,
     normalize_tml_id,
@@ -80,12 +86,41 @@ def test_override_tables_are_internally_consistent() -> None:
 
     # Helper functions work cleanly.
     assert normalize_ioc_code(" lib ") == "LBN"
+    assert normalize_ioc_code("SVN") == "SLO"
     assert normalize_ioc_code("ESP") == "ESP"
     assert normalize_ioc_code(None) is None
     assert normalize_tml_id(" M0L0 ") == "A0G8"
     assert normalize_tml_id("A0E2") == "A0E2"
     assert canonicalize_sackmann_id(211776) == 212021
     assert canonicalize_sackmann_id(207989) == 207989
+
+    # Entry aliases, profile overrides, nationality switch history, and tourney overrides are well-formed.
+    assert ENTRY_CODE_ALIASES == {"L": "LL", "S": "SE", "W": "WC"}
+    allowed_profile_keys = {"name_first", "name_last", "hand", "dob", "ioc", "height"}
+    for atp_id, fields in PLAYER_PROFILE_OVERRIDES.items():
+        assert atp_id == atp_id.strip() and atp_id not in TML_ID_ALIASES
+        assert set(fields.keys()) <= allowed_profile_keys
+        if "hand" in fields:
+            assert fields["hand"] in {"R", "L", "A"}
+        if "height" in fields:
+            assert 140 <= int(fields["height"]) <= 230  # type: ignore[arg-type]
+        if "dob" in fields:
+            dob = str(fields["dob"])
+            assert len(dob) == 8 and dob.isdigit()
+        if "ioc" in fields:
+            ioc = str(fields["ioc"])
+            assert len(ioc) == 3 and ioc == ioc.upper() and ioc not in IOC_CODE_ALIASES
+
+    for atp_id, hist in COUNTRY_SWITCH_HISTORY.items():
+        assert hist.strip()
+        assert atp_id in PLAYER_PROFILE_OVERRIDES and "ioc" in PLAYER_PROFILE_OVERRIDES[atp_id]
+
+    for val in INDOOR_TOURNEY_OVERRIDES.values():
+        assert val in {"I", "O"}
+    for val in SURFACE_TOURNEY_OVERRIDES.values():
+        assert val in {"Hard", "Clay", "Grass", "Carpet"}
+    for val in TOURNEY_DATE_OVERRIDES.values():
+        assert len(val) == 8 and val.isdigit()
 
 
 def test_duplicate_sackmann_collapse_is_lossless_and_unifies_tml_aliases() -> None:
@@ -162,7 +197,12 @@ def test_duplicate_sackmann_collapse_is_lossless_and_unifies_tml_aliases() -> No
         ]
     )
 
-    result = reconcile_players(players_df, tml_df)
+    result = reconcile_players(
+        players_df,
+        tml_df,
+        profile_overrides={},
+        country_switch_history={},
+    )
 
     # Input DataFrame untouched.
     pd.testing.assert_frame_equal(players_df, players_before)
@@ -262,7 +302,12 @@ def test_enrichment_rules_ioc_aliases_synthetic_debutants_and_conflict_logging()
         ]
     )
 
-    result = reconcile_players(players_df, tml_df)
+    result = reconcile_players(
+        players_df,
+        tml_df,
+        profile_overrides={},
+        country_switch_history={},
+    )
     by_pid = result.players.set_index("player_id")
 
     # A495: corrupt Sackmann height ignored, TML 184 used, LIB -> LBN alias produced zero conflicts.
@@ -413,3 +458,97 @@ def test_many_to_one_tml_collision_raises_clear_error() -> None:
 
     with pytest.raises(ValueError, match="Many-to-one crosswalk collision"):
         reconcile_players(players_df, tml_df, id_overrides={})
+
+
+def test_small_height_rounding_trusts_tml_and_verified_overrides_clear_conflicts() -> None:
+    players_df = _make_players_df(
+        [
+            # 1 cm imperial rounding diff (190 vs 191) -> trusts TML, zero conflict under default threshold 4 cm.
+            {
+                "player_id": 206173,
+                "name_first": "Jannik",
+                "name_last": "Sinner",
+                "hand": "R",
+                "dob": "20010816",
+                "ioc": "ITA",
+                "height": 190,
+                "wikidata_id": pd.NA,
+            },
+            # Verified Commit 4 overrides: J344 hand='A', G681 ioc='RUS', O207 ioc='MAR' + country_history.
+            {
+                "player_id": 104856,
+                "name_first": "Min Hyoek",
+                "name_last": "Cho",
+                "hand": "R",
+                "dob": "19861110",
+                "ioc": "KOR",
+                "height": 180,
+                "wikidata_id": pd.NA,
+            },
+            {
+                "player_id": 104559,
+                "name_first": "Teymuraz",
+                "name_last": "Gabashvili",
+                "hand": "R",
+                "dob": "19850523",
+                "ioc": "RUS",
+                "height": 188,
+                "wikidata_id": pd.NA,
+            },
+            {
+                "player_id": 104467,
+                "name_first": "Lamine",
+                "name_last": "Ouahab",
+                "hand": "R",
+                "dob": "19841222",
+                "ioc": "ALG",
+                "height": 185,
+                "wikidata_id": pd.NA,
+            },
+        ]
+    )
+    tml_df = pd.DataFrame(
+        [
+            _make_tml_match_row(
+                tourney_date=20250115,
+                winner_id="S0AG",
+                winner_name="Jannik Sinner",
+                winner_hand="R",
+                winner_ht=191,
+                winner_ioc="ITA",
+                winner_age=23.41,
+                loser_id="J344",
+                loser_name="Min-Hyeok Cho",
+                loser_hand="A",
+                loser_ht=180,
+                loser_ioc="KOR",
+                loser_age=38.18,
+            ),
+            _make_tml_match_row(
+                tourney_date=20150601,
+                winner_id="G681",
+                winner_name="Teymuraz Gabashvili",
+                winner_hand="R",
+                winner_ht=188,
+                winner_ioc="GEO",
+                winner_age=30.02,
+                loser_id="O207",
+                loser_name="Lamine Ouahab",
+                loser_hand="R",
+                loser_ht=185,
+                loser_ioc="MAR",
+                loser_age=30.44,
+            ),
+        ]
+    )
+
+    result = reconcile_players(players_df, tml_df)
+    by_pid = result.players.set_index("player_id")
+
+    assert int(by_pid.loc[206173, "height"]) == 191
+    assert by_pid.loc[104856, "hand"] == "A"
+    assert by_pid.loc[104559, "ioc"] == "RUS"
+    assert by_pid.loc[104559, "country_history"] == "RUS"
+    assert by_pid.loc[104467, "ioc"] == "MAR"
+    assert by_pid.loc[104467, "country_history"] == "ALG (2002-2013), MAR (2014-2022)"
+    assert result.conflicts.empty

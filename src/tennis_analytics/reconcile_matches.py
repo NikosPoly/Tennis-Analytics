@@ -30,6 +30,9 @@ from tennis_analytics.cleaning import (
     RAW_TO_SQL_STAT_COLUMNS,
 )
 from tennis_analytics.reconcile_overrides import (
+    AGE_PREFER_TML_PLAYERS,
+    AGE_PREFER_TML_TOURNEYS,
+    ENTRY_CODE_ALIASES,
     INDOOR_TOURNEY_OVERRIDES,
     MATCH_FIELD_OVERRIDES,
     MINUTES_PREFER_SACKMANN_TOURNEYS,
@@ -40,6 +43,7 @@ from tennis_analytics.reconcile_overrides import (
     SACKMANN_WINNER_LOSER_SWAPS,
     SURFACE_TOURNEY_OVERRIDES,
     TML_MATCH_PLAYER_FIXES,
+    TOURNEY_DATE_OVERRIDES,
     TOURNEY_NAME_FIXES,
     normalize_ioc_code,
     normalize_tml_id,
@@ -134,6 +138,11 @@ _DC_SPLIT_ID_RE = re.compile(
     r"^(\d{4}-.*-DC-\d{4}-.+?-[A-Z]{3}-[A-Z]{3}-)0[2-9]$"
 )
 _LEADING_ZERO_ID_RE = re.compile(r"^(\d{4}-)0+(\d+)$")
+_ZERO_ZERO_RET_RE = re.compile(r"(?:^|\s)0-0\s+ret\.?$", re.IGNORECASE)
+_TRAILING_RET_RE = re.compile(r"\s+ret\.?$", re.IGNORECASE)
+_TRAILING_SUPER_TB_RE = re.compile(r"^(.*?)\s*\[(\d+)-(\d+)\]$")
+_SET_SCORE_TOKEN_RE = re.compile(r"^(\d+)-(\d+)(?:\(\d+\))?$")
+_BRACKET_SCORE_TOKEN_RE = re.compile(r"^\[(\d+)-(\d+)\]$")
 
 _INT_CURATED_COLUMNS: tuple[str, ...] = (
     "draw_size",
@@ -266,7 +275,10 @@ def _clean_hand(value: object) -> str | None:
 
 def _clean_entry(value: object) -> str | None:
     text = _clean_str(value)
-    return text.upper() if text is not None else None
+    if text is None:
+        return None
+    upper = text.upper()
+    return ENTRY_CODE_ALIASES.get(upper, upper)
 
 
 def _clean_indoor(value: object) -> str | None:
@@ -295,6 +307,19 @@ def _date_to_ordinal(date_str: str | None) -> int | None:
     if date_str is None:
         return None
     return date(int(date_str[:4]), int(date_str[4:6]), int(date_str[6:8])).toordinal()
+
+
+def _compute_age_from_dob(tourney_date_str: str | None, dob_str: object) -> float | None:
+    """Compute exact 1-decimal player age on `tourney_date_str` from a verified YYYYMMDD DOB."""
+    if tourney_date_str is None:
+        return None
+    clean_dob = _clean_date_str(dob_str)
+    if clean_dob is None:
+        return None
+    match_day = date(int(tourney_date_str[:4]), int(tourney_date_str[4:6]), int(tourney_date_str[6:8]))
+    birth_day = date(int(clean_dob[:4]), int(clean_dob[4:6]), int(clean_dob[6:8]))
+    age_years = (match_day - birth_day).days / 365.25
+    return round(age_years, 1) if age_years > 0 else None
 
 
 def _extract_season(tourney_id: object, tourney_date: object) -> int:
@@ -335,7 +360,84 @@ def _normalize_score_key(score: object) -> str:
         return ""
     s = text.lower()
     s = s.replace("walkover", "w/o").replace("ret.", "ret").replace("def.", "def")
+    s = _ZERO_ZERO_RET_RE.sub(" ret", s)
     return re.sub(r"[^a-z0-9]", "", s)
+
+
+def _is_strictly_incomplete_untagged_score(
+    score: str,
+    *,
+    best_of: int | None,
+    is_fast4: bool,
+) -> bool:
+    """Return True if an untagged score is unambiguously incomplete (e.g. missing trailing `RET`)."""
+    if _INCOMPLETE_SCORE_RE.search(score):
+        return False
+    tokens = score.split()
+    if not tokens:
+        return False
+
+    sets_needed = (best_of // 2) + 1 if best_of in (3, 5) else 2
+    winner_completed_sets = 0
+    for token in tokens:
+        mb = _BRACKET_SCORE_TOKEN_RE.match(token)
+        if mb:
+            b1, b2 = int(mb.group(1)), int(mb.group(2))
+            if max(b1, b2) >= 10 and abs(b1 - b2) >= 2:
+                if b1 > b2:
+                    winner_completed_sets += 1
+                continue
+            return True
+
+        ms = _SET_SCORE_TOKEN_RE.match(token)
+        if not ms:
+            return False
+        g1, g2 = int(ms.group(1)), int(ms.group(2))
+        if is_fast4:
+            completed = max(g1, g2) == 4
+        else:
+            completed = (g1 >= 6 or g2 >= 6) and (abs(g1 - g2) >= 2 or {g1, g2} == {6, 7})
+        if not completed:
+            return True
+        if g1 > g2:
+            winner_completed_sets += 1
+
+    return winner_completed_sets < sets_needed
+
+
+def _reconcile_score(
+    s_score: str | None,
+    t_score: str | None,
+    *,
+    best_of: int | None,
+    is_fast4: bool,
+) -> tuple[str | None, bool]:
+    """Resolve Sackmann vs TML score string, returning `(chosen_score, is_unresolved_conflict)`."""
+    if s_score is None:
+        return t_score, False
+    if t_score is None:
+        return s_score, False
+    if _normalize_score_key(s_score) == _normalize_score_key(t_score):
+        return s_score, False
+
+    # 1. Sackmann omitted trailing `RET` on an unambiguously incomplete match score.
+    if _TRAILING_RET_RE.search(t_score) and not _INCOMPLETE_SCORE_RE.search(s_score):
+        t_base = _TRAILING_RET_RE.sub("", t_score).strip()
+        if _normalize_score_key(s_score) == _normalize_score_key(t_base) and _is_strictly_incomplete_untagged_score(
+            s_score, best_of=best_of, is_fast4=is_fast4
+        ):
+            return t_score, False
+
+    # 2. Davis Cup match tiebreak: prefer TML winner-first `[10-X]` over Sackmann inverted `[X-10]` or `[0-1]`/`[1-0]`.
+    ms = _TRAILING_SUPER_TB_RE.match(s_score)
+    mt = _TRAILING_SUPER_TB_RE.match(t_score)
+    if ms and mt and _normalize_score_key(ms.group(1)) == _normalize_score_key(mt.group(1)):
+        s1, s2 = int(ms.group(2)), int(ms.group(3))
+        t1, t2 = int(mt.group(2)), int(mt.group(3))
+        if t1 >= 10 and t1 > t2 and ((s1 == t2 and s2 == t1) or max(s1, s2) <= 1):
+            return t_score, False
+
+    return s_score, True
 
 
 def expected_svgms_from_score(score: object) -> int | None:
@@ -551,11 +653,14 @@ def _patch_sackmann_matches(
     df["_date_ord"] = [_date_to_ordinal(_clean_date_str(d)) for d in df["tourney_date"]]
 
     # 5. Drop exact duplicate Sackmann rows (e.g. 2025 ESA vs ROU Ghetu def. Cruz x2).
+    # Include `round` so legitimate same-tournament RR + knockout rematches with identical scores are preserved.
     dedup_keys = [
-        (_clean_str(tid), wp, lp, ns)
-        for tid, wp, lp, ns in zip(df["tourney_id"], df["_w_pid"], df["_l_pid"], df["_norm_score"], strict=True)
+        (_clean_str(tid), _clean_str(rnd), wp, lp, ns)
+        for tid, rnd, wp, lp, ns in zip(
+            df["tourney_id"], df["round"], df["_w_pid"], df["_l_pid"], df["_norm_score"], strict=True
+        )
     ]
-    seen_keys: set[tuple[str | None, int, int, str]] = set()
+    seen_keys: set[tuple[str | None, str | None, int, int, str]] = set()
     dup_keep: list[bool] = []
     dups_dropped = 0
     for key in dedup_keys:
@@ -776,6 +881,8 @@ def _apply_profile_overrides_to_match_row(
     profile_overrides: Mapping[str, Mapping[str, object]],
 ) -> None:
     """Keep match-level player bio columns consistent with `PLAYER_PROFILE_OVERRIDES`."""
+    t_date = rec.get("tourney_date")
+    t_date_str = t_date if isinstance(t_date, str) else None
     for prefix in ("winner", "loser"):
         aid = rec[f"{prefix}_id"]
         if not isinstance(aid, str) or aid not in profile_overrides:
@@ -789,6 +896,10 @@ def _apply_profile_overrides_to_match_row(
             )
         if "ioc" in ov:
             rec[f"{prefix}_ioc"] = normalize_ioc_code(ov["ioc"])
+        if "dob" in ov:
+            verified_age = _compute_age_from_dob(t_date_str, ov["dob"])
+            if verified_age is not None:
+                rec[f"{prefix}_age"] = verified_age
 
 
 def _reconcile_aligned_pair(
@@ -797,7 +908,10 @@ def _reconcile_aligned_pair(
     *,
     is_reversed: bool,
     surface_overrides: Mapping[str, str],
+    tourney_date_overrides: Mapping[str, str],
     minutes_prefer_sackmann: frozenset[str],
+    age_prefer_tml_tourneys: frozenset[str],
+    age_prefer_tml_players: frozenset[str],
     match_field_overrides: Mapping[tuple[str, str, str], Mapping[str, object]],
     profile_overrides: Mapping[str, Mapping[str, object]],
     conflicts_t1: list[dict[str, object]],
@@ -823,7 +937,10 @@ def _reconcile_aligned_pair(
     # Pre-compute dates for conflict context.
     s_date = _clean_date_str(s["tourney_date"])
     t_date = _clean_date_str(t["tourney_date"])
-    tourney_date = s_date if s_date is not None else t_date
+    if tid in tourney_date_overrides:
+        tourney_date: str | None = tourney_date_overrides[tid]
+    else:
+        tourney_date = s_date if s_date is not None else t_date
 
     def _log(tier: str, col: str, s_val: object, t_val: object, cur_val: object, detail: str) -> None:
         if col in field_ov:
@@ -878,8 +995,8 @@ def _reconcile_aligned_pair(
     # Indoor: TML exclusive.
     indoor = _clean_indoor(t["indoor"])
 
-    # Tourney date: Sackmann primary, TML backfill; log real diffs (Tier 1 if >=4d else Tier 2).
-    if s_date is not None and t_date is not None and s_date != t_date:
+    # Tourney date: Sackmann primary, TML backfill; explicit override suppresses conflict.
+    if tid not in tourney_date_overrides and s_date is not None and t_date is not None and s_date != t_date:
         s_ord = _date_to_ordinal(s_date)
         t_ord = _date_to_ordinal(t_date)
         gap_days = abs(s_ord - t_ord) if (s_ord is not None and t_ord is not None) else 0
@@ -891,23 +1008,20 @@ def _reconcile_aligned_pair(
     s_mnum = _clean_int(s["match_num"], min_value=1)
     match_num = t_mnum if t_mnum is not None else s_mnum
 
-    # Score: Sackmann primary, TML backfill; log non-cosmetic diffs (Tier 1).
-    s_score = _clean_str(s["score"])
-    t_score = _clean_str(t["score"])
-    score = s_score if s_score is not None else t_score
-    if (
-        s_score is not None
-        and t_score is not None
-        and _normalize_score_key(s_score) != _normalize_score_key(t_score)
-    ):
-        _log("tier1", "score", s_score, t_score, score, "non-cosmetic score disagreement")
-
-    # Best_of: TML primary (fixes 6 GS best_of=3 bugs), Sackmann backfill; log real diffs (Tier 1).
+    # Best_of: TML primary (fixes GS/NextGen/DC best_of bugs), Sackmann backfill; log real diffs (Tier 1).
     t_bo = _clean_int(t["best_of"], min_value=1)
     s_bo = _clean_int(s["best_of"], min_value=1)
     best_of = t_bo if t_bo is not None else s_bo
     if s_bo is not None and t_bo is not None and s_bo != t_bo:
         _log("tier1", "best_of", s_bo, t_bo, best_of, "best_of disagreement")
+
+    # Score: Sackmann primary, TML backfill; normalize cosmetic 0-0 RET, missing RET, and DC super-TB.
+    s_score = _clean_str(s["score"])
+    t_score = _clean_str(t["score"])
+    is_fast4 = tid.endswith("-7696")
+    score, has_score_conflict = _reconcile_score(s_score, t_score, best_of=best_of, is_fast4=is_fast4)
+    if has_score_conflict:
+        _log("tier1", "score", s_score, t_score, score, "non-cosmetic score disagreement")
 
     # Round: Sackmann primary, TML backfill (fill DC missing as 'RR'); log real diffs (Tier 1).
     s_round = _clean_str(s["round"])
@@ -994,26 +1108,37 @@ def _reconcile_aligned_pair(
         s_ioc = normalize_ioc_code(s[f"{s_pfx}_ioc"])
         rec[f"{prefix}_ioc"] = t_ioc if t_ioc is not None else s_ioc
 
-        # Age: Sackmann 1-decimal primary, TML backfill (1-dec); exact [floor_1dec, ceil_1dec] tolerance.
+        # Age: verified DOB override -> TML-preferred tournament/player -> Sackmann 1-decimal primary.
         s_age = _clean_pos_float(s[f"{s_pfx}_age"])
         t_age = _clean_pos_float(t[f"{prefix}_age"])
-        if s_age is not None:
-            age_val: float | None = round(s_age, 1)
-        elif t_age is not None:
-            age_val = round(t_age, 1)
+        verified_dob_age = _compute_age_from_dob(tourney_date, p_ov["dob"]) if "dob" in p_ov else None
+        if verified_dob_age is not None:
+            age_val: float | None = verified_dob_age
+        elif tid in age_prefer_tml_tourneys or atp_id in age_prefer_tml_players:
+            if t_age is not None:
+                age_val = round(t_age, 1)
+            elif s_age is not None:
+                age_val = round(s_age, 1)
+            else:
+                age_val = None
         else:
-            age_val = None
-        if s_age is not None and t_age is not None and not is_age_within_1dec_tolerance(s_age, t_age):
-            diff_age = abs(round(s_age, 1) - t_age)
-            tier = "tier1" if diff_age >= 0.5 else "tier2"
-            _log(
-                tier,
-                f"{prefix}_age",
-                round(s_age, 1),
-                round(t_age, 3),
-                age_val,
-                f"outside [floor_1dec, ceil_1dec] tolerance (diff {diff_age:.2f} yrs)",
-            )
+            if s_age is not None:
+                age_val = round(s_age, 1)
+            elif t_age is not None:
+                age_val = round(t_age, 1)
+            else:
+                age_val = None
+            if s_age is not None and t_age is not None and not is_age_within_1dec_tolerance(s_age, t_age):
+                diff_age = abs(round(s_age, 1) - t_age)
+                tier = "tier1" if diff_age >= 0.5 else "tier2"
+                _log(
+                    tier,
+                    f"{prefix}_age",
+                    round(s_age, 1),
+                    round(t_age, 3),
+                    age_val,
+                    f"outside [floor_1dec, ceil_1dec] tolerance (diff {diff_age:.2f} yrs)",
+                )
         rec[f"{prefix}_age"] = age_val
 
         # Rank & rank_points: TML primary when equal, cross-backfill; log real diffs (Tier 2).
@@ -1133,6 +1258,7 @@ def _curate_tml_only_row(
     t: Mapping[str, object],
     *,
     surface_overrides: Mapping[str, str],
+    tourney_date_overrides: Mapping[str, str],
     match_field_overrides: Mapping[tuple[str, str, str], Mapping[str, object]],
     profile_overrides: Mapping[str, Mapping[str, object]],
 ) -> dict[str, object]:
@@ -1149,6 +1275,7 @@ def _curate_tml_only_row(
         round_val = "RR"
 
     surface = surface_overrides.get(tid, _clean_str(t["surface"]))
+    tourney_date = tourney_date_overrides.get(tid, _clean_date_str(t["tourney_date"]))
     w_age_raw = _clean_pos_float(t["winner_age"])
     l_age_raw = _clean_pos_float(t["loser_age"])
 
@@ -1159,7 +1286,7 @@ def _curate_tml_only_row(
         "draw_size": _clean_int(t["draw_size"], min_value=1),
         "tourney_level": t_level,
         "indoor": _clean_indoor(t["indoor"]),
-        "tourney_date": _clean_date_str(t["tourney_date"]),
+        "tourney_date": tourney_date,
         "match_num": _clean_int(t["match_num"], min_value=1),
         "winner_id": w_id,
         "winner_seed": _clean_int(t["winner_seed"], min_value=1),
@@ -1213,6 +1340,7 @@ def _curate_sackmann_only_row(
     *,
     player_id_to_atp_id: Mapping[int, str],
     surface_overrides: Mapping[str, str],
+    tourney_date_overrides: Mapping[str, str],
     match_field_overrides: Mapping[tuple[str, str, str], Mapping[str, object]],
     profile_overrides: Mapping[str, Mapping[str, object]],
 ) -> dict[str, object]:
@@ -1231,6 +1359,7 @@ def _curate_sackmann_only_row(
         round_val = "RR"
 
     surface = surface_overrides.get(tid, _clean_str(s["surface"]))
+    tourney_date = tourney_date_overrides.get(tid, _clean_date_str(s["tourney_date"]))
     w_age_raw = _clean_pos_float(s["winner_age"])
     l_age_raw = _clean_pos_float(s["loser_age"])
 
@@ -1241,7 +1370,7 @@ def _curate_sackmann_only_row(
         "draw_size": _clean_int(s["draw_size"], min_value=1),
         "tourney_level": t_level,
         "indoor": None,
-        "tourney_date": _clean_date_str(s["tourney_date"]),
+        "tourney_date": tourney_date,
         "match_num": _clean_int(s["match_num"], min_value=1),
         "winner_id": w_id,
         "winner_seed": _clean_int(s["winner_seed"], min_value=1),
@@ -1295,6 +1424,7 @@ def _enforce_tournament_consistency(
     *,
     indoor_overrides: Mapping[str, str],
     surface_overrides: Mapping[str, str],
+    tourney_date_overrides: Mapping[str, str],
     conflicts_t1: list[dict[str, object]],
 ) -> tuple[list[dict[str, object]], int]:
     """Ensure every `tourney_id` has 1 consistent metadata tuple and unique `match_num`s."""
@@ -1308,12 +1438,17 @@ def _enforce_tournament_consistency(
     indoor_propagated = 0
 
     for tid, idxs in by_tid.items():
-        # 1. Collapse tourney_date to MIN(tourney_date) per tourney_id.
-        valid_dates = [str(rows[i]["tourney_date"]) for i in idxs if rows[i]["tourney_date"] is not None]
-        if valid_dates:
-            min_date = min(valid_dates)
+        # 1. Explicit date override or collapse tourney_date to MIN(tourney_date) per tourney_id.
+        if tid in tourney_date_overrides:
+            override_date = tourney_date_overrides[tid]
             for i in idxs:
-                rows[i]["tourney_date"] = min_date
+                rows[i]["tourney_date"] = override_date
+        else:
+            valid_dates = [str(rows[i]["tourney_date"]) for i in idxs if rows[i]["tourney_date"] is not None]
+            if valid_dates:
+                min_date = min(valid_dates)
+                for i in idxs:
+                    rows[i]["tourney_date"] = min_date
 
         # 2. Indoor: explicit override -> intra-tourney single-value propagation -> majority + Tier-1 log.
         if tid in indoor_overrides:
@@ -1444,7 +1579,10 @@ def reconcile_matches_2000_2025(
     duplicate_id_map: Mapping[int, int] | None = None,
     indoor_overrides: Mapping[str, str] | None = None,
     surface_overrides: Mapping[str, str] | None = None,
+    tourney_date_overrides: Mapping[str, str] | None = None,
     minutes_prefer_sackmann: frozenset[str] | None = None,
+    age_prefer_tml_tourneys: frozenset[str] | None = None,
+    age_prefer_tml_players: frozenset[str] | None = None,
     match_field_overrides: Mapping[tuple[str, str, str], Mapping[str, object]] | None = None,
     profile_overrides: Mapping[str, Mapping[str, object]] | None = None,
 ) -> MatchReconciliationResult:
@@ -1458,10 +1596,23 @@ def reconcile_matches_2000_2025(
     eff_surface_ov = (
         dict(SURFACE_TOURNEY_OVERRIDES) if surface_overrides is None else dict(surface_overrides)
     )
+    eff_date_ov = (
+        dict(TOURNEY_DATE_OVERRIDES) if tourney_date_overrides is None else dict(tourney_date_overrides)
+    )
     eff_min_sack = (
         MINUTES_PREFER_SACKMANN_TOURNEYS
         if minutes_prefer_sackmann is None
         else frozenset(minutes_prefer_sackmann)
+    )
+    eff_age_tml_tourneys = (
+        AGE_PREFER_TML_TOURNEYS
+        if age_prefer_tml_tourneys is None
+        else frozenset(age_prefer_tml_tourneys)
+    )
+    eff_age_tml_players = (
+        AGE_PREFER_TML_PLAYERS
+        if age_prefer_tml_players is None
+        else frozenset(age_prefer_tml_players)
     )
     eff_match_ov = (
         dict(MATCH_FIELD_OVERRIDES) if match_field_overrides is None else dict(match_field_overrides)
@@ -1491,7 +1642,10 @@ def reconcile_matches_2000_2025(
             t_records[ti],
             is_reversed=False,
             surface_overrides=eff_surface_ov,
+            tourney_date_overrides=eff_date_ov,
             minutes_prefer_sackmann=eff_min_sack,
+            age_prefer_tml_tourneys=eff_age_tml_tourneys,
+            age_prefer_tml_players=eff_age_tml_players,
             match_field_overrides=eff_match_ov,
             profile_overrides=eff_profile_ov,
             conflicts_t1=conflicts_t1,
@@ -1509,7 +1663,10 @@ def reconcile_matches_2000_2025(
             t_records[ti],
             is_reversed=True,
             surface_overrides=eff_surface_ov,
+            tourney_date_overrides=eff_date_ov,
             minutes_prefer_sackmann=eff_min_sack,
+            age_prefer_tml_tourneys=eff_age_tml_tourneys,
+            age_prefer_tml_players=eff_age_tml_players,
             match_field_overrides=eff_match_ov,
             profile_overrides=eff_profile_ov,
             conflicts_t1=conflicts_t1,
@@ -1526,6 +1683,7 @@ def reconcile_matches_2000_2025(
             _curate_tml_only_row(
                 t_records[ti],
                 surface_overrides=eff_surface_ov,
+                tourney_date_overrides=eff_date_ov,
                 match_field_overrides=eff_match_ov,
                 profile_overrides=eff_profile_ov,
             )
@@ -1537,6 +1695,7 @@ def reconcile_matches_2000_2025(
                 s_records[si],
                 player_id_to_atp_id=player_result.player_id_to_atp_id,
                 surface_overrides=eff_surface_ov,
+                tourney_date_overrides=eff_date_ov,
                 match_field_overrides=eff_match_ov,
                 profile_overrides=eff_profile_ov,
             )
@@ -1546,6 +1705,7 @@ def reconcile_matches_2000_2025(
         curated_rows,
         indoor_overrides=eff_indoor_ov,
         surface_overrides=eff_surface_ov,
+        tourney_date_overrides=eff_date_ov,
         conflicts_t1=conflicts_t1,
     )
 
@@ -1586,6 +1746,7 @@ def curate_tml_matches_2026_plus(
     *,
     indoor_overrides: Mapping[str, str] | None = None,
     surface_overrides: Mapping[str, str] | None = None,
+    tourney_date_overrides: Mapping[str, str] | None = None,
     match_field_overrides: Mapping[tuple[str, str, str], Mapping[str, object]] | None = None,
     profile_overrides: Mapping[str, Mapping[str, object]] | None = None,
 ) -> MatchReconciliationResult:
@@ -1595,6 +1756,9 @@ def curate_tml_matches_2026_plus(
     )
     eff_surface_ov = (
         dict(SURFACE_TOURNEY_OVERRIDES) if surface_overrides is None else dict(surface_overrides)
+    )
+    eff_date_ov = (
+        dict(TOURNEY_DATE_OVERRIDES) if tourney_date_overrides is None else dict(tourney_date_overrides)
     )
     eff_match_ov = (
         dict(MATCH_FIELD_OVERRIDES) if match_field_overrides is None else dict(match_field_overrides)
@@ -1610,6 +1774,7 @@ def curate_tml_matches_2026_plus(
         _curate_tml_only_row(
             row,
             surface_overrides=eff_surface_ov,
+            tourney_date_overrides=eff_date_ov,
             match_field_overrides=eff_match_ov,
             profile_overrides=eff_profile_ov,
         )
@@ -1620,6 +1785,7 @@ def curate_tml_matches_2026_plus(
         curated_rows,
         indoor_overrides=eff_indoor_ov,
         surface_overrides=eff_surface_ov,
+        tourney_date_overrides=eff_date_ov,
         conflicts_t1=conflicts_t1,
     )
 

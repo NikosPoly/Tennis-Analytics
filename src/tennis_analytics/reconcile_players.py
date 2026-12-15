@@ -656,6 +656,7 @@ def reconcile_players(
     duplicate_id_map: Mapping[int, int] | None = None,
     profile_overrides: Mapping[str, Mapping[str, object]] | None = None,
     country_switch_history: Mapping[str, str] | None = None,
+    min_height_conflict_cm: int = 4,
 ) -> PlayerReconciliationResult:
     """Build the curated `atp_players` table, 1-to-1 ID maps, and player conflict log.
 
@@ -667,7 +668,9 @@ def reconcile_players(
       - `hand`: Sackmann primary (`'U'` -> `NULL`), backfilled from TML; real
         `R`/`L`/`A` disagreements logged in `conflicts`.
       - `height`: TML primary (validated integer cm in `[140, 230]`), backfilled
-        from Sackmann; real disagreements logged in `conflicts` sorted largest first.
+        from Sackmann; disagreements `>= min_height_conflict_cm` (default `4` cm,
+        treating `1–3 cm` imperial rounding as TML-preferred) logged in `conflicts`
+        sorted largest first.
       - `dob`: Sackmann exact `YYYYMMDD` primary; `YYYY0000` estimated for
         missing/synthetic debutants; median TML age discrepancy `> 365` days logged.
       - `ioc` & `country_history`: normalized via `IOC_CODE_ALIASES`; TML latest
@@ -821,20 +824,21 @@ def reconcile_players(
                 and rec.height != tml.height
             ):
                 diff_cm = abs(rec.height - tml.height)
-                conflict_rows.append(
-                    {
-                        "atp_id": atp_id,
-                        "player_id": pid,
-                        "player_name": display_name,
-                        "attribute": "height",
-                        "sackmann_value": str(rec.height),
-                        "tml_value": str(tml.height),
-                        "current_curated_value": str(height) if height is not None else None,
-                        "diff_magnitude": float(diff_cm),
-                        "detail": f"height diff {diff_cm} cm",
-                        "tml_matches": tml.match_count,
-                    }
-                )
+                if diff_cm >= min_height_conflict_cm:
+                    conflict_rows.append(
+                        {
+                            "atp_id": atp_id,
+                            "player_id": pid,
+                            "player_name": display_name,
+                            "attribute": "height",
+                            "sackmann_value": str(rec.height),
+                            "tml_value": str(tml.height),
+                            "current_curated_value": str(height) if height is not None else None,
+                            "diff_magnitude": float(diff_cm),
+                            "detail": f"height diff {diff_cm} cm",
+                            "tml_matches": tml.match_count,
+                        }
+                    )
 
             if (
                 "dob" not in overrides_for_player

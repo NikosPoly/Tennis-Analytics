@@ -22,7 +22,15 @@ IOC_CODE_ALIASES: dict[str, str] = {
     "PRY": "PAR",  # Paraguay (ISO -> IOC)
     "ROM": "ROU",  # Romania (legacy IOC -> modern IOC)
     "SIN": "SGP",  # Singapore (legacy IOC -> modern IOC)
+    "SVN": "SLO",  # Slovenia (ISO -> IOC; fixes S1AJ Ziga Sesko)
     "TGO": "TOG",  # Togo (ISO -> IOC)
+}
+
+# Normalize 1-letter Sackmann entry typos to canonical ATP/TML entry codes.
+ENTRY_CODE_ALIASES: dict[str, str] = {
+    "L": "LL",  # Lucky Loser
+    "S": "SE",  # Special Exempt
+    "W": "WC",  # Wild Card
 }
 
 # Verified cases where TML contains two distinct ATP IDs for the exact same player.
@@ -135,27 +143,140 @@ SACKMANN_DUPLICATE_ID_MAP: dict[int, int] = {
 
 # Verified ground-truth profile overrides keyed by canonical `atp_id`.
 # Allowed keys per player: `name_first`, `name_last`, `hand`, `dob`, `ioc`, `height`.
-# Populated after manual review of `data/curated/atp/conflicts/player_conflicts.csv`.
-PLAYER_PROFILE_OVERRIDES: dict[str, dict[str, object]] = {}
+# Verified against ATP Tour / ITF / Wikipedia (see `docs/conflict_resolution_log.md`).
+PLAYER_PROFILE_OVERRIDES: dict[str, dict[str, object]] = {
+    # Hand (1)
+    "J344": {"hand": "A"},  # Min-Hyeok Cho (ATP Tour lists ambidextrous)
+    # Date of birth (8)
+    "T133": {"dob": "19680622"},  # Miguel Tobon Sr (Sackmann overwrote with son's 20060619)
+    "Y039": {"dob": "19760926"},  # Yu Zhang (Sackmann 20020822 namesake; TML ~5m off)
+    "K741": {"dob": "19861204"},  # Shahzad Khan (Sackmann right)
+    "I189": {"dob": "19871114"},  # Nodar Itonishvili (TML right)
+    "R808": {"dob": "19870607"},  # Roman Recarte (Sackmann right)
+    "F640": {"dob": "19820409"},  # Jesus Francisco Felix (TML right)
+    "M579": {"dob": "19730313"},  # Rolandas Murashka (TML right)
+    "104421": {"dob": "19840902"},  # Martin Vilarrubi (Sackmann right)
+    # Height >= 5 cm (16; TML 15-1, only AD23 Oliver Anderson was Sackmann)
+    "HA28": {"height": 191},  # Filip Horansky (TML)
+    "B0NO": {"height": 193},  # Darwin Blanch (TML)
+    "S681": {"height": 183},  # Cyril Saulnier (TML)
+    "MF36": {"height": 196},  # Miloslav Mecir Jr (TML; Sackmann copied father's 190)
+    "AD23": {"height": 175},  # Oliver Anderson (Sackmann right; TML had 169)
+    "B837": {"height": 178},  # Marcos Baghdatis (TML)
+    "A202": {"height": 185},  # Wayne Arthurs (TML)
+    "B0CD": {"height": 193},  # Jenson Brooksby (TML)
+    "C813": {"height": 178},  # Ti Chen (TML)
+    "M776": {"height": 185},  # Michal Mertinak (TML)
+    "K964": {"height": 188, "ioc": "GBR"},  # Brydan Klein (TML height + switched AUS -> GBR)
+    "E152": {"height": 175},  # Jonathan Erlich (TML)
+    "LE01": {"height": 170},  # Duckhee Lee (TML)
+    "GB42": {"height": 183},  # Alejandro Gomez (TML)
+    "M538": {"height": 180},  # Diego Moyano (TML)
+    "D0JI": {"height": 183},  # Manas Dhamne (TML)
+    # Final/verified IOC for single-country errors, nationality switchers, and dual reps
+    "G681": {"ioc": "RUS"},  # Teymuraz Gabashvili (Sackmann right; born GEO, played only for RUS)
+    "O207": {"ioc": "MAR"},  # Lamine Ouahab (ALG -> MAR)
+    "A006": {"ioc": "USA"},  # Ronald Agenor (HAI -> USA; Sackmann has final USA)
+    "R628": {"ioc": "AND"},  # Laurent Recouderc (FRA -> AND)
+    "R704": {"ioc": "HKG"},  # Karan Rastogi (IND -> HKG)
+    "W272": {"ioc": "NZL"},  # Wesley Whitehouse (RSA -> NZL)
+    "GB61": {"ioc": "CRO"},  # Viktor Galovic (ITA -> CRO)
+    "SF48": {"ioc": "USA"},  # Olivier Sajous (HAI -> USA)
+    "B0D6": {"ioc": "MAR"},  # Taha Baadi (CAN -> MAR)
+    "TC00": {"ioc": "EGY"},  # Issam Haitham Taweel (SYR -> EGY)
+    "C995": {"ioc": "CYP"},  # Rares Cuzdriorean (ROU -> CYP; Sackmann has final CYP)
+    "K479": {"ioc": "HKG"},  # Ognian Kolev (BUL -> HKG)
+    "T310": {"ioc": "SRB"},  # Goran Tosic (YUG -> SCG -> MNE -> SRB)
+    "BD45": {"ioc": "USA"},  # Chris Brandi (PUR / USA)
+    "M690": {"ioc": "UKR"},  # Dimitri Mazur (UZB -> UKR; Sackmann has final UKR)
+    "ME73": {"ioc": "BAR"},  # Anthony Marshall (GBR -> BAR; Sackmann has final BAR)
+    "AB25": {"ioc": "USA"},  # Gonzales Austin (TML right; Sackmann wrong HAI)
+    "BP48": {"ioc": "LBN"},  # Jad Ballout (TML right; Sackmann wrong TPE)
+    "N777": {"ioc": "MEX"},  # Diego Nunez (TML right; Sackmann wrong CRC)
+    "W536": {"ioc": "HKG"},  # Gilbert Wong (competed for HKG; also indexed CHN)
+    "AG30": {"ioc": "KSA"},  # Ammar Alhogbani (USA tour / KSA Davis Cup)
+    "B0PD": {"ioc": "IRL"},  # Peter Buldorini (ITA -> IRL)
+    "CG35": {"ioc": "BOL"},  # Luis Diego Chavez Villalpando (TML right; Sackmann wrong ESP)
+    "E225": {"ioc": "AHO"},  # Jason Engelhardt (Sackmann right; TML wrong ANT)
+    "G0J7": {"ioc": "MEX"},  # Eugenio Gonzalez Fitzmaurice (TML right; Sackmann wrong USA)
+    "M0FV": {"ioc": "ESA"},  # Lluis Miralles (ESP -> ESA)
+    "N246": {"ioc": "HKG"},  # Chris Numbers (USA -> HKG; Sackmann has final HKG)
+    "P592": {"ioc": "USA"},  # Vishal Punna (IND -> USA)
+    "R673": {"ioc": "SYR"},  # Romain Radwan (FRA tour / SYR Davis Cup)
+}
 
-# Verified nationality-switch history strings keyed by canonical `atp_id`,
-# e.g. `"G681": "RUS (2000-2021), GEO (2022-2025)"`.
-# Populated after reviewing nationality switchers in `player_conflicts.csv`.
-COUNTRY_SWITCH_HISTORY: dict[str, str] = {}
+# Verified nationality-switch & dual-representation history strings keyed by canonical `atp_id`.
+COUNTRY_SWITCH_HISTORY: dict[str, str] = {
+    "O207": "ALG (2002-2013), MAR (2014-2022)",
+    "A006": "HAI (1983-2002), USA (2006-2012)",
+    "R628": "FRA (2003-2014), AND (2015+)",
+    "K964": "AUS (2005-2013), GBR (2013-2022)",
+    "R704": "IND, HKG",
+    "W272": "RSA, NZL",
+    "GB61": "ITA, CRO",
+    "SF48": "HAI, USA",
+    "B0D6": "CAN, MAR",
+    "TC00": "SYR, EGY",
+    "C995": "ROU, CYP",
+    "K479": "BUL, HKG",
+    "T310": "YUG, SCG, MNE, SRB",
+    "BD45": "PUR, USA",
+    "M690": "UZB, UKR",
+    "ME73": "GBR, BAR",
+    "W536": "HKG, CHN",
+    "AG30": "USA (tour), KSA (DC)",
+    "B0PD": "ITA, IRL",
+    "M0FV": "ESP, ESA",
+    "N246": "USA, HKG",
+    "P592": "IND, USA",
+    "R673": "FRA (tour), SYR (DC)",
+}
 
 # Verified tournament-level `indoor` overrides keyed by canonical `tourney_id`.
 INDOOR_TOURNEY_OVERRIDES: dict[str, str] = {
     "2003-481": "I",  # Copenhagen 2003: 1-row 'O' typo among 30 'I' rows in TML
+    "2000-D039": "O",  # Davis Cup G2 QF: IRL vs CRO (Fitzwilliam LTC, Dublin, outdoor)
+    "2000-D061": "I",  # Davis Cup WG R1: SVK vs AUT (Bratislava, indoor)
+    "2000-D073": "I",  # Davis Cup WG R1: GER vs NED (Leipzig, indoor)
+    "2002-D065": "I",  # Davis Cup WG PO: FIN vs NED (Turku, indoor)
+    "2009-D009": "I",  # Davis Cup WG QF: CZE vs ARG (Ostrava, indoor)
+    "2009-D061": "I",  # Davis Cup G2 R3: FIN vs CYP (Salo, indoor)
+    "2014-D069": "I",  # Davis Cup G2 R1: DEN vs CYP (Copenhagen, indoor)
 }
 
 # Verified tournament-level `surface` overrides keyed by canonical `tourney_id`.
-# Populated after reviewing the Davis Cup surface conflicts in `match_conflicts_tier1.csv`.
-SURFACE_TOURNEY_OVERRIDES: dict[str, str] = {}
+# All 9 Davis Cup surface disagreements verified against ATP Tour / ITF records.
+SURFACE_TOURNEY_OVERRIDES: dict[str, str] = {
+    "2000-D039": "Grass",  # IRL vs CRO (ATP official Grass; Wikipedia Carpet)
+    "2000-D061": "Hard",  # SVK vs AUT (Sackmann)
+    "2000-D073": "Carpet",  # GER vs NED (Sackmann; ATP legacy tag Clay)
+    "2002-D065": "Carpet",  # FIN vs NED (Sackmann)
+    "2009-D009": "Hard",  # CZE vs ARG (TML; ITF banned Carpet in 2009)
+    "2009-D061": "Hard",  # FIN vs CYP (TML; ATP H2H confirmed indoor Hard)
+    "2014-D069": "Hard",  # DEN vs CYP (TML; Copenhagen indoor Hard)
+    "2025-M-DC-2025-QLS-M-AUT-FIN-01": "Clay",  # AUT vs FIN (Sackmann)
+    "2025-M-DC-2025-WG2-PO-CYP-THA-01": "Clay",  # CYP vs THA (Sackmann)
+}
 
-# Verified tournament-level overrides where Sackmann `minutes` should take precedence
-# over TML (e.g. events with constant placeholder durations in TML).
-# Populated after verifying exact `tourney_id`s in `match_conflicts_tier1.csv`.
-MINUTES_PREFER_SACKMANN_TOURNEYS: frozenset[str] = frozenset()
+# Verified tournament-level `tourney_date` overrides keyed by canonical `tourney_id`.
+TOURNEY_DATE_OVERRIDES: dict[str, str] = {
+    "2021-9512": "20210524",  # Belgrade Open: Mon tournament week (main draw Sun May 23; TML May 20 wrong)
+    "2025-7696": "20251217",  # Next Gen ATP Finals: ran Dec 17-21 (TML Dec 22 was day after final)
+}
+
+# Verified tournament-level overrides where Sackmann `minutes` take precedence over TML.
+# TML hardcoded one constant placeholder value per edition across all 12 World Team Cup years.
+MINUTES_PREFER_SACKMANN_TOURNEYS: frozenset[str] = frozenset(
+    f"{year}-615" for year in range(2001, 2013)
+)
+
+# Verified tournament-level overrides where TML `age` takes precedence over Sackmann.
+# Sackmann was off by +1.0 year on every player in 2007 Vina del Mar.
+AGE_PREFER_TML_TOURNEYS: frozenset[str] = frozenset({"2007-8996"})
+
+# Verified player-level overrides where TML match `age` takes precedence over Sackmann
+# (e.g. Sackmann duplicate ID leaked a wrong birth year onto Davis Cup match rows).
+AGE_PREFER_TML_PLAYERS: frozenset[str] = frozenset({"V0DP"})
 
 # Cosmetic official ATP tournament name fixes applied to curated `tourney_name`.
 TOURNEY_NAME_FIXES: dict[str, str] = {
@@ -193,8 +314,27 @@ TML_MATCH_PLAYER_FIXES: tuple[tuple[int, str, str, int], ...] = (
 )
 
 # Verified per-match field overrides keyed by `(tourney_id, winner_atp_id, loser_atp_id)`.
-# Populated in Commit 4 after reviewing `match_conflicts_tier1.csv`.
-MATCH_FIELD_OVERRIDES: dict[tuple[str, str, str], dict[str, object]] = {}
+# Verified against ATP Tour / Grand Slam match reports (see `docs/conflict_resolution_log.md`).
+MATCH_FIELD_OVERRIDES: dict[tuple[str, str, str], dict[str, object]] = {
+    # Seed (1 match in 26 yrs): 2020 RG Final — Djokovic was #1 seed, Nadal #2 (TML right)
+    ("2020-520", "N409", "D643"): {"winner_seed": 2, "loser_seed": 1},
+    # Entry (1 real conflict): 2019 RG — Vatutin entered as Qualifier (Sackmann right)
+    ("2019-520", "MW02", "V717"): {"loser_entry": "Q"},
+    # Age leak from Sackmann's 2023 RG brother attribution (Eduardo 26.2 -> Emilio 21.5)
+    ("2023-520", "CF59", "N0AM"): {"loser_age": 21.5},
+    # Verified match durations (11 single matches >= 30 min diff; Sackmann 6, TML 5)
+    ("2007-352", "S424", "D643"): {"minutes": 69},  # Santoro def. Djokovic (TML)
+    ("2008-329", "S636", "Y061"): {"minutes": 183},  # Schuettler def. Youzhny (TML)
+    ("2016-315", "K336", "MA30"): {"minutes": 176},  # Karlovic def. Muller (Sackmann)
+    ("2017-308", "CH27", "K966"): {"minutes": 98},  # Chung def. Klizan (TML; Sack 987 typo)
+    ("2018-338", "MM58", "DH58"): {"minutes": 133},  # Medvedev def. de Minaur (Sackmann)
+    ("2018-451", "MC65", "RE44"): {"minutes": 60},  # Monfils def. Rublev (Sackmann)
+    ("2018-6967", "SU55", "I305"): {"minutes": 124},  # Shapovalov def. Ivashka (TML; rain delay)
+    ("2019-403", "TD51", "GB88"): {"minutes": 130},  # Tiafoe def. Goffin (TML)
+    ("2025-560", "AG37", "Z355"): {"minutes": 228},  # Auger-Aliassime def. Zverev (Sackmann)
+    ("2025-560", "C0E9", "B0CD"): {"minutes": 272},  # Cobolli def. Brooksby (Sackmann)
+    ("2025-560", "DH50", "S0H2"): {"minutes": 86},  # Davidovich Fokina def. Shevchenko (Sackmann)
+}
 
 
 def normalize_ioc_code(code: object) -> str | None:
