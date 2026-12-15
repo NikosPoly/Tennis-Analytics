@@ -15,10 +15,16 @@ from tennis_analytics.prediction.inference import MatchPrediction, predict_match
 
 def _print_prediction(pred: MatchPrediction) -> None:
     surf_label = pred.surface or "Unknown"
+    indoor_suffix = (
+        " (Indoor)" if pred.indoor == "I" else (" (Outdoor)" if pred.indoor == "O" else "")
+    )
     level_label = pred.tourney_level or "-"
     print(f"\n=== Matchup Prediction ({pred.tour.upper()} | {pred.model_name}) ===")
     print(f"  Matchup  : {pred.player_a_name} vs {pred.player_b_name}")
-    print(f"  Context  : {surf_label} | Level {level_label} | Best-of-{pred.best_of} | As of {pred.match_date}")
+    print(
+        f"  Context  : {surf_label}{indoor_suffix} | Level {level_label} "
+        f"| Best-of-{pred.best_of} | As of {pred.match_date}"
+    )
 
     print("\nWin Probabilities:")
     print(
@@ -80,8 +86,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--level",
         dest="tourney_level",
-        default="A",
-        help="Tournament level code: G, M, A, F, O, D (default: A)",
+        default="250",
+        help="Tournament level code: G, M, 500, 250, F, O, D, A (default: 250)",
+    )
+    parser.add_argument(
+        "--indoor",
+        default=None,
+        help="Optional court setting: I/indoor or O/outdoor (default: unspecified)",
     )
     parser.add_argument(
         "--best-of",
@@ -122,6 +133,7 @@ def main(argv: list[str] | None = None) -> int:
             surface=args.surface,
             tourney_level=args.tourney_level,
             best_of=args.best_of,
+            indoor=args.indoor,
             match_date=parsed_date,
             tour=args.tour,
             top_k_drivers=args.top_drivers,

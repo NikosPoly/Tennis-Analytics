@@ -52,13 +52,21 @@ SURFACE_CODES: dict[str, int] = {
 }
 UNKNOWN_SURFACE_CODE = -1
 
+INDOOR_CODES: dict[str, int] = {
+    "O": 0,
+    "I": 1,
+}
+UNKNOWN_INDOOR_CODE = -1
+
 TOURNEY_LEVEL_CODES: dict[str, int] = {
     "G": 0,
     "M": 1,
     "F": 2,
-    "A": 3,
-    "O": 4,
-    "D": 5,
+    "500": 3,
+    "250": 4,
+    "A": 5,
+    "O": 6,
+    "D": 7,
 }
 UNKNOWN_TOURNEY_LEVEL_CODE = -1
 
@@ -71,6 +79,7 @@ METADATA_COLUMNS: tuple[str, ...] = (
     "match_num",
     "round",
     "surface",
+    "indoor",
     "tourney_level",
     "best_of",
     "completion_status",
@@ -140,6 +149,7 @@ ANTISYMMETRIC_FEATURE_COLUMNS: tuple[str, ...] = (
 CONTEXT_FEATURE_COLUMNS: tuple[str, ...] = (
     "is_best_of_5",
     "surface_code",
+    "indoor_code",
     "tourney_level_code",
     "draw_size",
 )
@@ -254,11 +264,19 @@ def encode_surface(surface: str | None) -> int:
     return SURFACE_CODES.get(surface, UNKNOWN_SURFACE_CODE)
 
 
+def encode_indoor(indoor: str | None) -> int:
+    """Encode court setting (`'O'` outdoor -> `0`, `'I'` indoor -> `1`, unknown -> `-1`)."""
+    if indoor is None:
+        return UNKNOWN_INDOOR_CODE
+    cleaned = indoor.strip().upper()
+    return INDOOR_CODES.get(cleaned, UNKNOWN_INDOOR_CODE)
+
+
 def encode_tourney_level(tourney_level: str | None) -> int:
     """Encode tournament level string into a stable integer code."""
     if tourney_level is None:
         return UNKNOWN_TOURNEY_LEVEL_CODE
-    return TOURNEY_LEVEL_CODES.get(tourney_level, UNKNOWN_TOURNEY_LEVEL_CODE)
+    return TOURNEY_LEVEL_CODES.get(tourney_level.strip().upper(), UNKNOWN_TOURNEY_LEVEL_CODE)
 
 
 def compute_pair_features(
@@ -273,6 +291,7 @@ def compute_pair_features(
     h2h_p2_wins: int,
     h2h_surface_p1_wins: int | None,
     h2h_surface_p2_wins: int | None,
+    indoor: str | None = None,
     config: FeatureConfig = DEFAULT_FEATURE_CONFIG,
 ) -> dict[str, float]:
     """Compute strictly pre-match antisymmetric + context features for `(p1, p2)`.
@@ -417,6 +436,7 @@ def compute_pair_features(
         ),
         "is_best_of_5": is_bo5,
         "surface_code": float(encode_surface(surface)),
+        "indoor_code": float(encode_indoor(indoor)),
         "tourney_level_code": float(encode_tourney_level(tourney_level)),
         "draw_size": float(draw_size) if draw_size is not None else float("nan"),
     }
@@ -493,12 +513,16 @@ def build_feature_dataset(
     rated_statuses = set(config.rated_statuses)
     records: list[dict[str, object]] = []
 
+    indoor_vals = (
+        ordered["indoor"].tolist() if "indoor" in ordered.columns else [None] * len(ordered)
+    )
     meta_iter = zip(
         iter_parsed_match_states(ordered),
         ordered["match_uid"].tolist(),
         ordered["season"].tolist(),
         ordered["match_num"].tolist(),
         ordered["round"].tolist(),
+        indoor_vals,
         ordered["tourney_level"].tolist(),
         ordered["best_of"].tolist(),
         ordered["draw_size"].tolist(),
@@ -519,6 +543,7 @@ def build_feature_dataset(
         raw_season,
         raw_match_num,
         raw_round,
+        raw_indoor,
         raw_level,
         raw_best_of,
         raw_draw_size,
@@ -537,6 +562,7 @@ def build_feature_dataset(
             season = int(raw_season)
             match_num = int(raw_match_num)
             round_name = opt_text(raw_round)
+            indoor = opt_text(raw_indoor)
             tourney_level = opt_text(raw_level)
             best_of = opt_int(raw_best_of)
             draw_size = opt_int(raw_draw_size)
@@ -601,6 +627,7 @@ def build_feature_dataset(
                 p1_snap,
                 p2_snap,
                 surface=parsed.surface,
+                indoor=indoor,
                 tourney_level=tourney_level,
                 best_of=best_of,
                 draw_size=draw_size,
@@ -631,6 +658,7 @@ def build_feature_dataset(
                 "match_num": match_num,
                 "round": round_name,
                 "surface": parsed.surface,
+                "indoor": indoor,
                 "tourney_level": tourney_level,
                 "best_of": best_of,
                 "completion_status": parsed.completion_status,
@@ -678,6 +706,7 @@ SELECT
     m.match_num,
     m.round,
     t.surface,
+    t.indoor,
     t.tourney_level,
     m.best_of,
     t.draw_size,
