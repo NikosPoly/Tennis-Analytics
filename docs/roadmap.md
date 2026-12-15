@@ -96,9 +96,13 @@ Small tactical Streamlit UI/visual tweaks are tracked as GitHub Issues; larger v
 
 ---
 
-### Milestone 7.5 *(Under Review)* — Full Historical Migration to TennisMyLife (TML) Match Data
-- **Status:** Optional / needs review before branching
-- **Goal:** Evaluate replacing historical `2000–2025` ATP matches from Sackmann with TennisMyLife's fuller match CSVs (`2000.csv`–`2026.csv`, while keeping Sackmann-only player metadata such as `wikidata_id` and historical player cross-references), weighing the modeling and analytics upside of TML-native fields (`250` vs. `500` tournament levels, exact per-match dates, `indoor` flag, and fuller Davis Cup/Grand Slam box scores) against schema migration effort (`player_id` handling, historical record reconciliation, and non-commercial usage terms).
+### Milestone 7.5 — Curated ATP Dataset Reconciliation & PostgreSQL Migration (`2000–2026+`)
+- **7.5a — Curated Reconciliation Pipeline (`2000–2026+`) ✅ *(Complete — `feat/reconcile-atp-dataset`)*:**
+  - Read-only cross-archive audit (`docs/tml_vs_sackmann_audit.md`, `docs/milestone_7_5_reconciliation_plan.md`, `scripts/audit/*.ipynb`) comparing Jeff Sackmann (`2000–2025`) vs. TennisMyLife (`2000–2026`) across all 50 columns.
+  - Pure reconciliation modules (`src/tennis_analytics/reconcile_overrides.py`, `reconcile_players.py`, `reconcile_matches.py`), idempotent CLI (`scripts/reconcile_data.py`), and `17` unit/CLI tests (`tests/test_reconcile_*.py`, `tests/test_tml.py`).
+  - Ground-truth conflict audit (`docs/conflict_resolution_log.md`) locking in verified player profiles (`hand`, `dob`, `height >= 5 cm`, `ioc`), `23` nationality switch histories (`country_history`), Davis Cup surfaces/indoor flags, durations, entry/date/age/score rules — generating git-ignored `data/curated/atp/` (`66,887` players, `77,958` reconciled `2000–2025` matches + `2,830` curated `2026` matches = `80,788` total matches; `0` unresolved player conflicts; `data/raw/` untouched).
+- **7.5b — PostgreSQL Migration & Downstream Refresh *(Next)*:**
+  - Migrate `sql/schema.sql`, `sql/views.sql`, and `src/tennis_analytics/loader.py` to ingest `data/curated/atp/` natively (`atp_id`, `country_history`, `indoor`, clean `250`/`500` levels), recompute `match_elo`, retrain the ML predictor (evaluating `indoor` and `250`/`500` signal on validation), verify the Streamlit app, and update `README.md`.
 
 ---
 

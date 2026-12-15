@@ -1,6 +1,6 @@
 # Milestone 7.5 — Reconciled Dataset Column Plan (`2000–2026+`)
 
-> **Purpose:** Actionable 50-column reconciliation blueprint for Milestone 7.5 — specifies which source (**Sackmann** vs. **TML**) owns each column, cross-backfill rules, player/nationality history handling, and explicit conflict logging. Backed by the empirical findings in [tml_vs_sackmann_audit.md](tml_vs_sackmann_audit.md) and the 4 audit notebooks under `scripts/audit/` (`indoor_inspection.ipynb`, `player_audit.ipynb`, `match_overlap_audit.ipynb`, `column_decisions.ipynb`).
+> **Purpose:** Actionable 50-column reconciliation blueprint for Milestone 7.5 — specifies which source (**Sackmann** vs. **TML**) owns each column, cross-backfill rules, player/nationality history handling, and explicit conflict logging. Backed by [tml_vs_sackmann_audit.md](tml_vs_sackmann_audit.md), the verified ground-truth resolutions in [conflict_resolution_log.md](conflict_resolution_log.md), and the 4 audit notebooks under `scripts/audit/`.
 
 ---
 
@@ -76,8 +76,31 @@
 
 ---
 
-## 4. Open Checks to Run First When Starting Milestone 7.5
+## 4. Milestone 7.5a Implementation & Verified Curated Outputs *(Complete)*
 
-1. Confirm whether `2026` TML Davis Cup has any `-02`..`-05` split IDs (so the DC collapse regex covers `2025+` automatically).
-2. Inspect raw `ioc` values across years for the ~15–20 nationality switchers to see whether switch years are already present per match or need a small curated map.
-3. Build the `2000–2025` reconciliation dry-run & **conflicts exporter**, review genuine disagreements (e.g., `hand`, `surface`, `score`, `age`, `minutes`, `rank`, serve stats), and lock in verified overrides before writing to PostgreSQL.
+All three initial open checks are resolved and implemented on `feat/reconcile-atp-dataset` (raw files in `data/raw/` remain untouched):
+
+1. **`2026` TML Davis Cup split IDs:** Confirmed `0` split IDs in `2026.csv` (`64` collapsed across `2000–2025` via regex covering `2025+` automatically).
+2. **Nationality switchers & `country_history`:** Automated chronological switch-year detection from match-level IOCs plus `23` verified switches / dual tour-DC histories locked in `COUNTRY_SWITCH_HISTORY` (`src/tennis_analytics/reconcile_overrides.py`).
+3. **Ground-truth conflict review:** All `217` player conflicts and all high-impact Tier-1 match categories (`surface`, `seed`, `entry`, `hand`, `tourney_date >= 4d`, `minutes >= 30m`, `best_of`, `round`, `age >= 0.5y`, `score`) verified and logged in [conflict_resolution_log.md](conflict_resolution_log.md).
+
+### Reproducing the Curated Dataset (`data/curated/atp/`, git-ignored)
+
+```bash
+# Preview reconciliation counts without writing files
+python scripts/reconcile_data.py --dry-run
+
+# Generate curated CSVs + transparent conflict audit CSVs (idempotent, ~30s)
+python scripts/reconcile_data.py --export-conflicts
+```
+
+| Output Path | Contents | Verified Final Count |
+| --- | --- | --- |
+| `data/curated/atp/atp_players.csv` | Curated player registry (`player_id`, `atp_id`, `country_history`, verified bio overrides) | **`66,887`** rows (`2,810/2,814` matched, `4` 2026 debutants, `29` Sackmann dups merged) |
+| `data/curated/atp/atp_matches_2000.csv` – `2025.csv` | Reconciled 50-column union (`26` seasons) | **`77,958`** matches (`77,842` aligned 1-to-1, `111` TML-only, `5` Sackmann-only, `0` reversals) |
+| `data/curated/atp/atp_matches_2026.csv` | Normalized 50-column live TML (`1` season) | **`2,830`** matches (`2` `indoor` propagated in `2026-429`, `0` Tier-1 conflicts) |
+| `data/curated/atp/conflicts/*.csv` | Auto-generated audit CSVs (`player_conflicts`, `match_conflicts_tier1`, `match_conflicts_tier2`) | **`0`** unresolved player conflicts; **`410`** verified-primary Tier-1 residuals; `8,205` Tier-2 |
+
+**Total curated ATP singles dataset (`2000–2026`):** **`66,887` players** and **`80,788` matches** across `27` seasons.
+
+*Next step (**Milestone 7.5b**): migrate PostgreSQL (`sql/schema.sql`, `sql/views.sql`, `loader.py`), recompute `match_elo`, retrain the match predictor, and update Streamlit + `README.md` to run natively on `data/curated/atp/`.*
