@@ -389,3 +389,157 @@ def test_load_prepared_data_replace_seasons_is_atomic_and_idempotent(
                 (test_tour,),
             )
             assert cur.fetchall() == [("2025-001",), ("2026-339",)]
+
+
+def test_prepare_tour_data_curated_resolves_atp_ids_and_validates_unknown(tmp_path: Path) -> None:
+    atp_dir = tmp_path / "atp"
+    _write_csv(
+        atp_dir / "atp_players.csv",
+        [
+            {
+                "player_id": 206173,
+                "atp_id": "S0AG",
+                "name_first": "Jannik",
+                "name_last": "Sinner",
+                "hand": "R",
+                "dob": "20010816",
+                "ioc": "ITA",
+                "country_history": "ITA",
+                "height": 191,
+                "wikidata_id": "Q54812588",
+            },
+            {
+                "player_id": 104467,
+                "atp_id": "O207",
+                "name_first": "Lamine",
+                "name_last": "Ouahab",
+                "hand": "R",
+                "dob": "19841222",
+                "ioc": "MAR",
+                "country_history": "ALG (2002-2013), MAR (2014-2022)",
+                "height": 185,
+                "wikidata_id": "Q1355625",
+            },
+            {
+                "player_id": 104421,
+                "atp_id": "104421",
+                "name_first": "Martin",
+                "name_last": "Vilarrubi",
+                "hand": "R",
+                "dob": "19840902",
+                "ioc": "URU",
+                "country_history": "URU",
+                "height": 180,
+                "wikidata_id": None,
+            },
+        ],
+    )
+    row1 = _sample_match_row(tourney_id="2025-429", tourney_date=20251013, match_num=1)
+    row1["tourney_level"] = "250"
+    row1["indoor"] = "I"
+    row1["winner_id"] = "S0AG"
+    row1["loser_id"] = "O207"
+
+    row2 = _sample_match_row(tourney_id="2025-429", tourney_date=20251013, match_num=2)
+    row2["tourney_level"] = "250"
+    row2["indoor"] = "I"
+    row2["winner_id"] = "S0AG"
+    row2["loser_id"] = "104421"
+
+    _write_csv(atp_dir / "atp_matches_2025.csv", [row1, row2])
+
+    prepared = prepare_tour_data(tmp_path, tour="atp")
+    assert prepared.players["atp_id"].tolist() == ["S0AG", "O207", "104421"]
+    assert prepared.players.loc[1, "country_history"] == "ALG (2002-2013), MAR (2014-2022)"
+    assert prepared.tournaments.loc[0, "tourney_level"] == "250"
+    assert prepared.tournaments.loc[0, "indoor"] == "I"
+    assert prepared.matches["winner_id"].tolist() == [206173, 206173]
+    assert prepared.matches["loser_id"].tolist() == [104467, 104421]
+
+    # Unknown 4-char atp_id must fail loudly.
+    bad_row = {**row1, "loser_id": "ZZZZ"}
+    _write_csv(atp_dir / "atp_matches_2025.csv", [bad_row])
+    with pytest.raises(ValueError, match="unmapped curated loser_id"):
+        prepare_tour_data(tmp_path, tour="atp")
+
+    # Safety guardrail: replace_tour cannot be combined with year filters or replace_seasons.
+    with pytest.raises(ValueError, match="replace_tour cannot be combined with start_year"):
+        load_tour(conn=None, raw_dir=tmp_path, tour="atp", start_year=2025, replace_tour=True, dry_run=True)
+    with pytest.raises(ValueError, match="replace_tour cannot be combined with replace_seasons"):
+        load_tour(
+            conn=None, raw_dir=tmp_path, tour="atp", replace_seasons=(2025,), replace_tour=True, dry_run=True
+        )
+
+
+def test_load_prepared_data_replace_tour_prunes_obsolete_players_and_is_idempotent(
+    pg_conn: psycopg.Connection,
+    tmp_path: Path,
+) -> None:
+    """Verify replace_tour prunes stale matches, tournaments, and collapsed duplicate players."""
+    test_tour = "_test_replace_tour"
+    tour_dir = tmp_path / test_tour
+
+    # Initial raw-style load has a duplicate player_id=9999 and old tourney_id 2016-M020.
+    raw_players = _sample_player_rows() + [
+        {
+            "player_id": 9999,
+            "name_first": "Duplicate",
+            "name_last": "Player",
+            "hand": "R",
+            "dob": "19980510",
+            "ioc": "ESP",
+            "height": 188,
+            "wikidata_id": None,
+        }
+    ]
+    _write_csv(tour_dir / f"{test_tour}_players.csv", raw_players)
+    m_old = _sample_match_row(tourney_id="2016-M020", tourney_date=20160509, match_num=1)
+    m_old["loser_id"] = 9999
+    _write_csv(tour_dir / f"{test_tour}_matches_2016.csv", [m_old])
+    initial = prepare_tour_data(tmp_path, tour=test_tour)
+
+    # Curated replacement merges duplicate 9999 away, adds atp_id/country_history/indoor, fixes tourney_id -> 2016-416.
+    curated_players = [
+        {**_sample_player_rows()[0], "atp_id": "P001", "country_history": "ESP"},
+        {**_sample_player_rows()[1], "atp_id": "P002", "country_history": "ARG, ITA"},
+    ]
+    _write_csv(tour_dir / f"{test_tour}_players.csv", curated_players)
+    m_new = _sample_match_row(tourney_id="2016-416", tourney_date=20160509, match_num=1)
+    m_new["tourney_level"] = "500"
+    m_new["indoor"] = "O"
+    m_new["winner_id"] = "P001"
+    m_new["loser_id"] = "P002"
+    _write_csv(tour_dir / f"{test_tour}_matches_2016.csv", [m_new])
+    curated = prepare_tour_data(tmp_path, tour=test_tour)
+
+    with pg_conn.transaction(force_rollback=True):
+        load_prepared_data(pg_conn, initial, ensure_schema=False)
+
+        first = load_prepared_data(pg_conn, curated, ensure_schema=False, replace_tour=True)
+        assert first.matches_deleted == 1
+        assert first.tournaments_deleted == 1
+        assert first.players_deleted == 1
+        assert first.players_affected == 2
+        assert first.tournaments_affected == 1
+        assert first.matches_affected == 1
+
+        # Re-running with identical curated data must be strictly 0-write, 0-delete idempotent.
+        second = load_prepared_data(pg_conn, curated, ensure_schema=False, replace_tour=True)
+        assert second.players_affected == 0
+        assert second.tournaments_affected == 0
+        assert second.matches_affected == 0
+        assert second.players_deleted == 0
+        assert second.tournaments_deleted == 0
+        assert second.matches_deleted == 0
+
+        with pg_conn.cursor() as cur:
+            cur.execute(
+                "SELECT player_id, atp_id, country_history FROM players WHERE tour = %s ORDER BY player_id",
+                (test_tour,),
+            )
+            assert cur.fetchall() == [(1001, "P001", "ESP"), (1002, "P002", "ARG, ITA")]
+            cur.execute(
+                "SELECT tourney_id, tourney_level, indoor FROM tournaments WHERE tour = %s",
+                (test_tour,),
+            )
+            assert cur.fetchall() == [("2016-416", "500", "O")]
