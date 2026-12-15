@@ -49,9 +49,9 @@ app/streamlit_app.py                  (wide layout, sidebar tour/dataset overvie
 
 ### 1. Player Explorer (`app/views/player_explorer.py`)
 - Searchable player selector ordered by peak overall Elo, with automatic `(IOC, #id)` disambiguation only for duplicate names.
-- Bio summary and 5 KPI cards: Career Record (official W–L excluding walkovers), Singles Titles & Finals, Current / Final Elo, Peak Overall Elo (with peak season & tournament), and Walkovers (W–L) + stat coverage.
+- Bio summary (including verified `country_history` for nationality switchers) and 5 KPI cards: Career Record (official W–L excluding walkovers), Singles Titles & Finals, Current / Final Elo, Peak Overall Elo (with peak season & tournament), and Walkovers (W–L) + stat coverage.
 - Interactive **Historical Elo Trajectory** chart (Overall Elo + peak diamond marker + toggleable Hard/Clay/Grass/Carpet overlays).
-- **Career & Surface Breakdown** table (`All`, `Hard`, `Clay`, `Grass`, `Carpet`, `Unknown`), interactive **Serve & Return Profile** bar chart filtered by surface, and a filterable reverse-chronological **Match Log**.
+- **Career & Surface Breakdown** table (`All`, `Hard`, `Clay`, `Grass`, `Carpet`, `Unknown`), interactive **Serve & Return Profile** bar chart filtered by surface, and a filterable reverse-chronological **Match Log** (with `Indoor`/`Outdoor` court setting).
 
 ### 2. Head-to-Head Explorer (`app/views/head_to_head.py`)
 - Two-player selector with one-click **`⇄ Swap`** button; `fetch_head_to_head_summary()` automatically re-orients canonical `v_head_to_head` rows (`player_a_id < player_b_id`) to match the selected `(Player A, Player B)` order.
@@ -61,8 +61,9 @@ app/streamlit_app.py                  (wide layout, sidebar tour/dataset overvie
 ### 3. Matchup Predictor (`app/views/matchup_predictor.py`)
 - Two-player selector with **`⇄ Swap`** button, backed by `predict_match()` with exact swap symmetry (`P(A, B) + P(B, A) == 100%`).
 - **Modern ATP context sync:**
-  - Two-way sync between **Tournament Level** and **Match Format**: `Grand Slam (G)` ↔ `Best-of-5`; `Masters 1000 (M)`, `ATP 250 / 500 (A)`, `Tour Finals (F)`, `Olympics (O)`, and `Davis Cup (D)` ↔ `Best-of-3`.
-  - **Court Surface** filters dynamically to valid surfaces for the chosen tournament level (`G`/`O`: Hard, Clay, Grass; `M`: Hard, Clay, Carpet; `F`: Hard, Carpet; `A`/`D`: Hard, Clay, Grass, Carpet).
+  - Two-way sync between **Tournament Level** and **Match Format**: `Grand Slam (G)` ↔ `Best-of-5`; `Masters 1000 (M)`, `ATP 500 (500)`, `ATP 250 (250)`, `ATP Finals (F)`, `Olympics (O)`, and `Davis Cup (D)` ↔ `Best-of-3`.
+  - **Court Setting (`Outdoor` / `Indoor`):** toggleable setting passed directly to `predict_match()`, auto-defaulting to `Indoor` for `ATP Finals` / `Carpet` and `Outdoor` for `Grand Slam` / `Olympics` / `Grass`.
+  - **Court Surface** filters dynamically to valid surfaces for the chosen tournament level (`G`/`O`: Hard, Clay, Grass; `M`: Hard, Clay, Carpet; `F`: Hard, Carpet; `500`/`250`/`D`: Hard, Clay, Grass, Carpet).
 - **Transparent notices for hypothetical scenarios:**
   - **Inactive / retired players (`> 365` days since last tour match):** clearly flagged across all 3 tabs (`Final / Latest Elo` in Player Explorer, caption in H2H, and an info banner in Matchup Predictor noting the hypothetical comeback date and layoff/age adjustments).
   - **Historical Carpet surface:** labeled `Carpet (historical / what-if)` with an info banner noting ATP phased out Carpet after 2008 and flagging players with `0` recorded Carpet matches (default `1500` Carpet Elo).
@@ -75,5 +76,5 @@ app/streamlit_app.py                  (wide layout, sidebar tour/dataset overvie
 - If PostgreSQL is stopped, views aren't applied, or `match_elo` is empty, the app displays actionable CLI instructions instead of raw tracebacks.
 - If `models/<tour>_match_predictor.joblib` is missing or `.[ml]` isn't installed, Player Explorer and Head-to-Head Explorer stay fully functional while Matchup Predictor displays the exact install/training command.
 - **Automated tests:**
-  - `tests/test_analytics.py` — 5 pure unit tests + 3 PostgreSQL integration tests covering all 38 ML feature labels, surface ordering, duplicate-name disambiguation, inactivity/format/surface rules, H2H orientation symmetry, and live DB queries.
+  - `tests/test_analytics.py` — 5 pure unit tests + 3 PostgreSQL integration tests covering all 39 ML feature labels, surface ordering, duplicate-name disambiguation, inactivity/format/surface/indoor rules, H2H orientation symmetry, and live DB queries.
   - `tests/test_charts.py` — 4 pure unit tests verifying all 5 Plotly chart builders, surface filtering, probability sums, driver ordering, and empty-data placeholders.
