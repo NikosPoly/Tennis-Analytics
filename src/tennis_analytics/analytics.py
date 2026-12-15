@@ -22,16 +22,25 @@ INACTIVE_PLAYER_DAYS = 365
 TOURNEY_LEVEL_LABELS: dict[str, str] = {
     "G": "Grand Slam",
     "M": "Masters 1000",
-    "F": "Tour Finals",
-    "A": "ATP 250 / 500",
+    "F": "ATP Finals",
+    "500": "ATP 500",
+    "250": "ATP 250",
+    "A": "ATP Tour / Cup",
     "O": "Olympics",
     "D": "Davis Cup",
+}
+
+INDOOR_LABELS: dict[str, str] = {
+    "I": "Indoor",
+    "O": "Outdoor",
 }
 
 # Valid court surfaces per tournament level (modern ATP + historical Carpet where it existed).
 SURFACES_BY_TOURNEY_LEVEL: dict[str, tuple[str, ...]] = {
     "G": ("Hard", "Clay", "Grass"),
     "M": ("Hard", "Clay", "Carpet"),
+    "500": ("Hard", "Clay", "Grass", "Carpet"),
+    "250": ("Hard", "Clay", "Grass", "Carpet"),
     "A": ("Hard", "Clay", "Grass", "Carpet"),
     "F": ("Hard", "Carpet"),
     "O": ("Hard", "Clay", "Grass"),
@@ -107,6 +116,7 @@ FEATURE_LABELS: dict[str, str] = {
     # Tournament context (LightGBM)
     "is_best_of_5": "Best-of-5 format context",
     "surface_code": "Court surface context",
+    "indoor_code": "Indoor / outdoor setting",
     "tourney_level_code": "Tournament level context",
     "draw_size": "Tournament draw size",
 }
@@ -114,9 +124,11 @@ FEATURE_LABELS: dict[str, str] = {
 PLAYER_CAREER_COLUMNS: tuple[str, ...] = (
     "tour",
     "player_id",
+    "atp_id",
     "player_name",
     "hand",
     "ioc",
+    "country_history",
     "height_cm",
     "birth_year",
     "surface",
@@ -191,6 +203,14 @@ def format_tourney_level(level: str | None) -> str:
         return "Other"
     code = level.strip().upper()
     return TOURNEY_LEVEL_LABELS.get(code, code)
+
+
+def format_indoor(indoor: str | None) -> str:
+    """Return a display label for a tournament court setting (`'I'` / `'O'`)."""
+    if not indoor or pd.isna(indoor):
+        return "—"
+    code = str(indoor).strip().upper()
+    return INDOOR_LABELS.get(code, "—")
 
 
 def format_hand(hand: str | None) -> str:
@@ -462,9 +482,11 @@ _FETCH_PLAYER_CAREER_STATS_SQL = """
 SELECT
     tour,
     player_id,
+    atp_id,
     player_name,
     hand,
     ioc,
+    country_history,
     height_cm,
     birth_year,
     surface,
@@ -504,6 +526,7 @@ WITH player_matches AS (
         m.tourney_date,
         m.tourney_name,
         m.surface,
+        m.indoor,
         m.tourney_level,
         m.round,
         m.round_order,
@@ -538,6 +561,7 @@ WITH player_matches AS (
         m.tourney_date,
         m.tourney_name,
         m.surface,
+        m.indoor,
         m.tourney_level,
         m.round,
         m.round_order,
@@ -601,6 +625,7 @@ WITH rivalry_matches AS (
         m.tourney_date,
         m.tourney_name,
         m.surface,
+        m.indoor,
         m.tourney_level,
         m.round,
         m.round_order,
@@ -639,6 +664,7 @@ WITH rivalry_matches AS (
         m.tourney_date,
         m.tourney_name,
         m.surface,
+        m.indoor,
         m.tourney_level,
         m.round,
         m.round_order,
