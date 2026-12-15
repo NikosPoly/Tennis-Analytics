@@ -317,3 +317,56 @@ def test_known_retired_atp_career_and_rivalry_benchmarks(
 
         assert h2h[("Roger Federer", "Rafael Nadal")] == (40, 16, 24, 1, 24)
         assert h2h[("Rafael Nadal", "Novak Djokovic")] == (60, 29, 31, 0, 28)
+
+
+def test_curated_view_columns_and_next_gen_title_exclusion(
+    pg_views_conn: psycopg.Connection,
+    require_full_atp_2000_2025: None,
+) -> None:
+    """Verify indoor, atp_id, country_history, and Next Gen ATP Finals title exclusion."""
+    with pg_views_conn.cursor() as cur:
+        # v_match_details exposes clean indoor domain ('I', 'O', or NULL) on curated data.
+        cur.execute(
+            """
+            SELECT
+                COUNT(*) FILTER (WHERE indoor IN ('I', 'O')),
+                COUNT(*) FILTER (WHERE indoor IS NOT NULL AND indoor NOT IN ('I', 'O'))
+            FROM v_match_details
+            WHERE tour = 'atp'
+            """
+        )
+        valid_indoor, invalid_indoor = cur.fetchone()
+        assert int(invalid_indoor) == 0
+        assert int(valid_indoor) > 70_000
+
+        # v_player_career_stats exposes official atp_id and verified country_history.
+        cur.execute(
+            """
+            SELECT atp_id, ioc, country_history
+            FROM v_player_career_stats
+            WHERE tour = 'atp' AND surface = 'All' AND atp_id = 'O207'
+            """
+        )
+        ouahab = cur.fetchone()
+        assert ouahab == ("O207", "MAR", "ALG (2002-2013), MAR (2014-2022)")
+
+        # All Next Gen Finals editions (-7696, including 'Next Gen ATP Finals' in 2018/2025)
+        # must be excluded from official ATP singles titles (e.g. 2017 champion CH27 Hyeon Chung has 0).
+        cur.execute(
+            """
+            SELECT COUNT(*)
+            FROM v_match_details
+            WHERE tour = 'atp' AND tourney_id ~ '-7696$' AND round = 'F'
+            """
+        )
+        assert int(cur.fetchone()[0]) >= 8
+
+        cur.execute(
+            """
+            SELECT titles
+            FROM v_player_career_stats
+            WHERE tour = 'atp' AND surface = 'All' AND atp_id = 'CH27'
+            """
+        )
+        chung_titles = cur.fetchone()
+        assert chung_titles is not None and int(chung_titles[0]) == 0

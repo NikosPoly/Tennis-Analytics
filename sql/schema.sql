@@ -1,8 +1,9 @@
 -- Tennis-Analytics PostgreSQL Schema
 --
 -- Defensive, multi-tour relational schema for professional tennis match data
--- (Jeff Sackmann dataset). Designed for ATP 2000-2026 in v1, while remaining
--- compatible with older seasons (back to 1968) and WTA without breaking changes.
+-- (reconciled Jeff Sackmann + TennisMyLife ATP archive, plus raw Sackmann
+-- compatibility). Designed for ATP 2000-2026+ in v2, while remaining compatible
+-- with older seasons (back to 1968) and WTA without breaking changes.
 --
 -- Key conventions:
 --   * `tour` (lowercase, e.g. 'atp', 'wta') is part of every natural key.
@@ -18,20 +19,24 @@
 -- `matches` instead.
 
 CREATE TABLE IF NOT EXISTS players (
-    tour         TEXT        NOT NULL,
-    player_id    INTEGER     NOT NULL,
-    name_first   TEXT,
-    name_last    TEXT,
-    hand         TEXT,
-    birth_date   DATE,
-    birth_year   SMALLINT,
-    ioc          TEXT,
-    height_cm    SMALLINT,
-    wikidata_id  TEXT,
+    tour             TEXT        NOT NULL,
+    player_id        INTEGER     NOT NULL,
+    atp_id           TEXT,
+    name_first       TEXT,
+    name_last        TEXT,
+    hand             TEXT,
+    birth_date       DATE,
+    birth_year       SMALLINT,
+    ioc              TEXT,
+    country_history  TEXT,
+    height_cm        SMALLINT,
+    wikidata_id      TEXT,
 
     CONSTRAINT pk_players PRIMARY KEY (tour, player_id),
     CONSTRAINT chk_players_tour_format
         CHECK (tour = LOWER(BTRIM(tour)) AND tour <> ''),
+    CONSTRAINT chk_players_atp_id_nonempty
+        CHECK (atp_id IS NULL OR BTRIM(atp_id) <> ''),
     CONSTRAINT chk_players_birth_year_range
         CHECK (birth_year BETWEEN 1800 AND 2100),
     CONSTRAINT chk_players_birth_date_year_match
@@ -39,6 +44,27 @@ CREATE TABLE IF NOT EXISTS players (
     CONSTRAINT chk_players_height_range
         CHECK (height_cm BETWEEN 140 AND 230)
 );
+
+-- Idempotent column & constraint upgrades for databases initialized before Milestone 7.5b.
+ALTER TABLE players ADD COLUMN IF NOT EXISTS atp_id TEXT;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS country_history TEXT;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'chk_players_atp_id_nonempty'
+          AND conrelid = 'players'::regclass
+    ) THEN
+        ALTER TABLE players
+            ADD CONSTRAINT chk_players_atp_id_nonempty
+            CHECK (atp_id IS NULL OR BTRIM(atp_id) <> '');
+    END IF;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_players_tour_atp_id
+    ON players (tour, atp_id)
+    WHERE atp_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_players_tour_name_last
     ON players (tour, name_last);
@@ -62,6 +88,7 @@ CREATE TABLE IF NOT EXISTS tournaments (
     tourney_name   TEXT      NOT NULL,
     surface        TEXT,
     tourney_level  TEXT,
+    indoor         TEXT,
     draw_size      SMALLINT,
     tourney_date   DATE      NOT NULL,
 
@@ -74,9 +101,27 @@ CREATE TABLE IF NOT EXISTS tournaments (
         CHECK (season BETWEEN 1850 AND 2100),
     CONSTRAINT chk_tournaments_name_nonempty
         CHECK (tourney_name <> ''),
+    CONSTRAINT chk_tournaments_indoor_valid
+        CHECK (indoor IS NULL OR indoor IN ('I', 'O')),
     CONSTRAINT chk_tournaments_draw_size_positive
         CHECK (draw_size > 0)
 );
+
+-- Idempotent column & constraint upgrade for databases initialized before Milestone 7.5b.
+ALTER TABLE tournaments ADD COLUMN IF NOT EXISTS indoor TEXT;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'chk_tournaments_indoor_valid'
+          AND conrelid = 'tournaments'::regclass
+    ) THEN
+        ALTER TABLE tournaments
+            ADD CONSTRAINT chk_tournaments_indoor_valid
+            CHECK (indoor IS NULL OR indoor IN ('I', 'O'));
+    END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_tournaments_tour_date
     ON tournaments (tour, tourney_date, tourney_id);

@@ -11,6 +11,7 @@ from components import fmt_elo, fmt_pct, pick_default_player_index
 from data import get_player_career_stats, get_player_elo_history
 from tennis_analytics.analytics import (
     format_hand,
+    format_indoor,
     format_month_year,
     format_tourney_level,
     is_player_inactive,
@@ -42,11 +43,15 @@ def _format_surface_table(career_df: pd.DataFrame) -> pd.DataFrame:
 def _format_match_log(history: pd.DataFrame) -> pd.DataFrame:
     """Prepare a reverse-chronological match log table for display."""
     recent = history.iloc[::-1].copy()
-    return pd.DataFrame(
+    cols: dict[str, object] = {
+        "Date": recent["tourney_date"],
+        "Tournament": recent["tourney_name"],
+        "Surface": recent["surface"].fillna("Unknown"),
+    }
+    if "indoor" in recent.columns:
+        cols["Setting"] = recent["indoor"].map(format_indoor)
+    cols.update(
         {
-            "Date": recent["tourney_date"],
-            "Tournament": recent["tourney_name"],
-            "Surface": recent["surface"].fillna("Unknown"),
             "Level": recent["tourney_level"].map(format_tourney_level),
             "Round": recent["round"].fillna("—"),
             "Res": recent["result"],
@@ -58,6 +63,7 @@ def _format_match_log(history: pd.DataFrame) -> pd.DataFrame:
             "Elo After": recent["elo_after"].map(fmt_elo),
         }
     )
+    return pd.DataFrame(cols)
 
 
 def render_player_explorer(
@@ -102,8 +108,16 @@ def render_player_explorer(
 
     # Player bio header.
     bio_parts: list[str] = []
-    if pd.notna(all_row["ioc"]) and str(all_row["ioc"]).strip():
-        bio_parts.append(str(all_row["ioc"]))
+    ioc_val = str(all_row["ioc"]).strip() if pd.notna(all_row["ioc"]) else ""
+    hist_val = (
+        str(all_row["country_history"]).strip()
+        if "country_history" in all_row.index and pd.notna(all_row["country_history"])
+        else ""
+    )
+    if hist_val and "," in hist_val:
+        bio_parts.append(f"{ioc_val} ({hist_val})" if ioc_val else hist_val)
+    elif ioc_val:
+        bio_parts.append(ioc_val)
     bio_parts.append(format_hand(all_row["hand"] if pd.notna(all_row["hand"]) else None))
     if pd.notna(all_row["height_cm"]):
         bio_parts.append(f"{int(all_row['height_cm'])} cm")

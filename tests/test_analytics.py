@@ -24,6 +24,7 @@ from tennis_analytics.analytics import (
     fetch_tour_overview,
     format_feature_label,
     format_hand,
+    format_indoor,
     format_month_year,
     format_tourney_level,
     is_player_inactive,
@@ -44,7 +45,12 @@ def test_feature_labels_cover_all_ml_features() -> None:
     assert format_feature_label("blended_elo_diff") == "Blended Elo gap (50/50)"
     assert format_feature_label("custom_future_feature") == "Custom future feature"
     assert format_tourney_level("g") == "Grand Slam"
+    assert format_tourney_level("500") == "ATP 500"
+    assert format_tourney_level("250") == "ATP 250"
     assert format_tourney_level(None) == "Other"
+    assert format_indoor("I") == "Indoor"
+    assert format_indoor("O") == "Outdoor"
+    assert format_indoor(None) == "—"
     assert format_hand("L") == "Left-handed"
     assert format_hand(None) == "Unknown"
     assert len(SERVE_RETURN_METRICS) == 11
@@ -67,6 +73,8 @@ def test_inactivity_and_modern_format_helpers() -> None:
     assert allowed_surfaces_for_level("M") == ("Hard", "Clay", "Carpet")
     assert allowed_surfaces_for_level("F") == ("Hard", "Carpet")
     assert allowed_surfaces_for_level("O") == ("Hard", "Clay", "Grass")
+    assert allowed_surfaces_for_level("500") == ("Hard", "Clay", "Grass", "Carpet")
+    assert allowed_surfaces_for_level("250") == ("Hard", "Clay", "Grass", "Carpet")
     assert allowed_surfaces_for_level("A") == ("Hard", "Clay", "Grass", "Carpet")
     assert allowed_surfaces_for_level("D") == ("Hard", "Clay", "Grass", "Carpet")
 
@@ -224,6 +232,8 @@ def test_fetch_player_career_stats_and_elo_history(
     assert not career.empty
     assert career.iloc[0]["surface"] == "All"
     assert "Clay" in set(career["surface"])
+    assert career.iloc[0]["atp_id"] == "N409"
+    assert career.iloc[0]["country_history"] == "ESP"
 
     history = fetch_player_elo_history(pg_analytics_conn, nadal_id, tour="atp")
     assert not history.empty
@@ -231,6 +241,8 @@ def test_fetch_player_career_stats_and_elo_history(
     assert history["tourney_date"].is_monotonic_increasing
     assert history["elo_after"].notna().all()
     assert float(history["elo_after"].max()) > 2300.0
+    assert "indoor" in history.columns
+    assert set(history["indoor"].dropna().unique()) <= {"I", "O"}
 
 
 def test_fetch_head_to_head_orientation_and_matches(

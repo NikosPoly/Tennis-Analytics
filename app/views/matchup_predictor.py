@@ -20,6 +20,7 @@ from tennis_analytics.analytics import (
     allowed_surfaces_for_level,
     default_best_of_for_level,
     format_feature_label,
+    format_indoor,
 )
 from tennis_analytics.charts import (
     build_drivers_chart,
@@ -31,7 +32,7 @@ from tennis_analytics.elo import blended_elo
 if TYPE_CHECKING:
     from tennis_analytics.prediction.inference import MatchPrediction
 
-LEVEL_OPTIONS: tuple[str, ...] = ("G", "M", "A", "F", "O", "D")
+LEVEL_OPTIONS: tuple[str, ...] = ("G", "M", "500", "250", "F", "O", "D")
 
 
 def _build_snapshot_table(prediction: MatchPrediction) -> pd.DataFrame:
@@ -167,6 +168,7 @@ def render_matchup_predictor(
 
     # Match context controls (two-way synced to modern ATP rules + valid surfaces per level).
     key_surface = f"pred_surface_{tour}"
+    key_indoor = f"pred_indoor_{tour}"
     key_level = f"pred_level_{tour}"
     key_best_of = f"pred_best_of_{tour}"
     key_last_bo3_level = f"pred_last_bo3_level_{tour}"
@@ -181,6 +183,8 @@ def render_matchup_predictor(
         st.session_state[key_last_bo3_level] = "M"
     if key_best_of not in st.session_state or st.session_state[key_best_of] not in (3, 5):
         st.session_state[key_best_of] = default_best_of_for_level(st.session_state[key_level])
+    if key_indoor not in st.session_state or st.session_state[key_indoor] not in ("O", "I"):
+        st.session_state[key_indoor] = "I" if st.session_state[key_level] == "F" else "O"
 
     def _sync_surface_to_level(lvl: str) -> None:
         valid_surfs = allowed_surfaces_for_level(lvl)
@@ -195,6 +199,17 @@ def render_matchup_predictor(
         if lvl != "G":
             st.session_state[key_last_bo3_level] = lvl
         _sync_surface_to_level(lvl)
+        if lvl == "F":
+            st.session_state[key_indoor] = "I"
+        elif lvl in ("G", "O"):
+            st.session_state[key_indoor] = "O"
+
+    def _on_surface_change() -> None:
+        surf = st.session_state[key_surface]
+        if surf == "Carpet":
+            st.session_state[key_indoor] = "I"
+        elif surf == "Grass":
+            st.session_state[key_indoor] = "O"
 
     def _on_best_of_change() -> None:
         selected_bo = st.session_state[key_best_of]
@@ -211,15 +226,24 @@ def render_matchup_predictor(
 
     valid_surfaces = list(allowed_surfaces_for_level(st.session_state[key_level]))
 
-    ctx_col1, ctx_col2, ctx_col3 = st.columns([2, 2, 2])
+    ctx_col1, ctx_col2, ctx_col3, ctx_col4 = st.columns([2, 1.5, 2.2, 1.8])
     with ctx_col1:
         surface = st.selectbox(
             "Court Surface",
             options=valid_surfaces,
             format_func=lambda s: "Carpet (historical / what-if)" if s == "Carpet" else s,
             key=key_surface,
+            on_change=_on_surface_change,
         )
     with ctx_col2:
+        indoor = st.segmented_control(
+            "Setting",
+            options=["O", "I"],
+            format_func=format_indoor,
+            key=key_indoor,
+        )
+        effective_indoor = indoor if indoor in ("O", "I") else "O"
+    with ctx_col3:
         tourney_level = st.selectbox(
             "Tournament Level",
             options=list(LEVEL_OPTIONS),
@@ -227,7 +251,7 @@ def render_matchup_predictor(
             key=key_level,
             on_change=_on_level_change,
         )
-    with ctx_col3:
+    with ctx_col4:
         best_of = st.segmented_control(
             "Match Format",
             options=[3, 5],
@@ -254,6 +278,7 @@ def render_matchup_predictor(
         surface=surface,
         tourney_level=tourney_level,
         best_of=effective_best_of,
+        indoor=effective_indoor,
         tour=tour,
         top_k_drivers=15,
         context=context,
@@ -390,7 +415,8 @@ def render_matchup_predictor(
             )
 
     st.caption(
-        f"Context: {surface} · {TOURNEY_LEVEL_LABELS.get(tourney_level, tourney_level)} · "
+        f"Context: {surface} ({format_indoor(effective_indoor)}) · "
+        f"{TOURNEY_LEVEL_LABELS.get(tourney_level, tourney_level)} · "
         f"Best-of-{effective_best_of} · Player state as of `{prediction.match_date}` · "
         f"Exact swap symmetry guaranteed (`P(A, B) + P(B, A) = 100%`)."
     )

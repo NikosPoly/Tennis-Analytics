@@ -20,6 +20,7 @@ from tennis_analytics.cleaning import (
 )
 
 RAW_ATP_DIR = Path(__file__).resolve().parents[1] / "data" / "raw" / "atp"
+CURATED_ATP_DIR = Path(__file__).resolve().parents[1] / "data" / "curated" / "atp"
 
 
 def _make_raw_match_row(**overrides: object) -> dict[str, object]:
@@ -178,6 +179,86 @@ def test_clean_players_rejects_duplicate_ids() -> None:
         clean_players(raw)
 
 
+def test_clean_players_curated_atp_id_and_country_history() -> None:
+    curated = pd.DataFrame(
+        [
+            {
+                "player_id": 104467,
+                "atp_id": " O207 ",
+                "name_first": "Lamine",
+                "name_last": "Ouahab",
+                "hand": "R",
+                "dob": "19841222",
+                "ioc": "MAR",
+                "country_history": "ALG (2002-2013), MAR (2014-2022)",
+                "height": 185,
+                "wikidata_id": "Q1355625",
+            },
+            {
+                "player_id": 100001,
+                "atp_id": "",  # inactive pre-2000 player -> NULL atp_id
+                "name_first": "Gardnar",
+                "name_last": "Mulloy",
+                "hand": "R",
+                "dob": "19131122",
+                "ioc": "USA",
+                "country_history": "USA",
+                "height": 185,
+                "wikidata_id": "Q54544",
+            },
+            {
+                "player_id": 100002,
+                "atp_id": None,  # second NULL atp_id is allowed
+                "name_first": "Old",
+                "name_last": "Player",
+                "hand": None,
+                "dob": "18890000",
+                "ioc": None,
+                "country_history": None,
+                "height": None,
+                "wikidata_id": None,
+            },
+        ]
+    )
+    cleaned = clean_players(curated, tour="atp")
+    assert tuple(cleaned.columns) == PLAYERS_COLUMNS
+    assert cleaned.loc[0, "atp_id"] == "O207"
+    assert cleaned.loc[0, "country_history"] == "ALG (2002-2013), MAR (2014-2022)"
+    assert pd.isna(cleaned.loc[1, "atp_id"])
+    assert pd.isna(cleaned.loc[2, "atp_id"])
+
+    dup_atp = pd.DataFrame(
+        [
+            {
+                "player_id": 100001,
+                "atp_id": "S0AG",
+                "name_first": "A",
+                "name_last": "B",
+                "hand": "R",
+                "dob": None,
+                "ioc": "ITA",
+                "country_history": "ITA",
+                "height": 191,
+                "wikidata_id": None,
+            },
+            {
+                "player_id": 100002,
+                "atp_id": "S0AG",
+                "name_first": "C",
+                "name_last": "D",
+                "hand": "R",
+                "dob": None,
+                "ioc": "ITA",
+                "country_history": "ITA",
+                "height": 191,
+                "wikidata_id": None,
+            },
+        ]
+    )
+    with pytest.raises(ValueError, match="Duplicate atp_id"):
+        clean_players(dup_atp)
+
+
 def test_extract_tournaments_derives_season_from_tourney_id() -> None:
     raw = pd.DataFrame(
         [
@@ -231,6 +312,30 @@ def test_extract_tournaments_rejects_inconsistent_metadata() -> None:
     )
     with pytest.raises(ValueError, match="Inconsistent tournament metadata"):
         extract_tournaments(raw)
+
+
+def test_extract_tournaments_normalizes_and_validates_indoor() -> None:
+    raw = pd.DataFrame(
+        [
+            _make_raw_match_row(tourney_id="2025-429", indoor=" i ", match_num=1),
+            _make_raw_match_row(tourney_id="2025-429", indoor="I", match_num=2),
+            _make_raw_match_row(tourney_id="2025-580", indoor="o", match_num=1),
+            _make_raw_match_row(tourney_id="2025-D001", indoor="?", match_num=1),
+        ]
+    )
+    tournaments = extract_tournaments(raw, tour="atp").set_index("tourney_id")
+    assert tournaments.loc["2025-429", "indoor"] == "I"
+    assert tournaments.loc["2025-580", "indoor"] == "O"
+    assert pd.isna(tournaments.loc["2025-D001", "indoor"])
+
+    mixed = pd.DataFrame(
+        [
+            _make_raw_match_row(tourney_id="2025-429", indoor="I", match_num=1),
+            _make_raw_match_row(tourney_id="2025-429", indoor="O", match_num=2),
+        ]
+    )
+    with pytest.raises(ValueError, match="Inconsistent tournament metadata"):
+        extract_tournaments(mixed)
 
 
 def test_classify_completion_status_all_variants() -> None:
@@ -401,3 +506,29 @@ def test_clean_full_local_atp_dataset() -> None:
         "abandoned",
     }
     assert 0 < int(matches["has_stat_anomaly"].sum()) < 50
+
+
+@pytest.mark.skipif(
+    not (CURATED_ATP_DIR / "atp_players.csv").exists()
+    or not list(CURATED_ATP_DIR.glob("atp_matches_*.csv")),
+    reason="Local curated ATP CSV files not present in data/curated/atp/",
+)
+def test_clean_curated_players_and_tournaments_local() -> None:
+    players_raw = pd.read_csv(
+        CURATED_ATP_DIR / "atp_players.csv",
+        dtype={"dob": "string", "atp_id": "string", "country_history": "string"},
+        low_memory=False,
+    )
+    players = clean_players(players_raw, tour="atp")
+    assert len(players) == len(players_raw)
+    assert int(players["atp_id"].notna().sum()) >= 2800
+    assert int(players["country_history"].str.contains(",", na=False).sum()) >= 20
+
+    match_files = sorted(CURATED_ATP_DIR.glob("atp_matches_*.csv"))
+    matches_raw = pd.concat(
+        [pd.read_csv(path, low_memory=False) for path in match_files],
+        ignore_index=True,
+    )
+    tournaments = extract_tournaments(matches_raw, tour="atp")
+    assert tournaments["indoor"].dropna().isin(["I", "O"]).all()
+    assert int(tournaments["indoor"].notna().sum()) > 1500

@@ -30,6 +30,8 @@
 --     Tie-break order within a tournament: (tourney_date, tourney_id, round_order, match_num).
 --   * `is_upset` (BOOLEAN): TRUE when winner_rank > loser_rank, NULL if either is unranked.
 
+DROP VIEW IF EXISTS v_match_details;
+
 CREATE OR REPLACE VIEW v_match_details AS
 SELECT
     m.match_uid,
@@ -42,6 +44,7 @@ SELECT
     t.tourney_name,
     t.surface,
     t.tourney_level,
+    t.indoor,
     t.draw_size,
     t.tourney_date,
 
@@ -143,6 +146,8 @@ COMMENT ON VIEW v_match_details IS
 --   * Serve & return percentages are weighted ratio-of-sums across matches with
 --     complete, non-anomalous serve stats on the relevant side.
 
+DROP VIEW IF EXISTS v_player_career_stats;
+
 CREATE OR REPLACE VIEW v_player_career_stats AS
 WITH tourney_final_counts AS (
     SELECT
@@ -170,7 +175,8 @@ match_context AS (
                 'atp cup',
                 'laver cup',
                 'nextgen finals',
-                'next gen finals'
+                'next gen finals',
+                'next gen atp finals'
             )
         ) AS is_individual_final
     FROM matches AS m
@@ -347,9 +353,11 @@ aggregated AS (
 SELECT
     a.tour,
     a.player_id,
+    p.atp_id,
     NULLIF(BTRIM(CONCAT_WS(' ', p.name_first, p.name_last)), '') AS player_name,
     p.hand,
     p.ioc,
+    p.country_history,
     p.height_cm,
     p.birth_year,
     a.surface,
@@ -391,6 +399,8 @@ COMMENT ON VIEW v_player_career_stats IS
 -- so each pair appears once per `(tour, surface)` with `surface = 'All'` plus per-surface splits.
 -- Walkovers are excluded from official H2H match counts and win totals (surfaced separately).
 
+DROP VIEW IF EXISTS v_head_to_head;
+
 CREATE OR REPLACE VIEW v_head_to_head AS
 WITH tourney_final_counts AS (
     SELECT
@@ -420,7 +430,8 @@ paired_matches AS (
                 'atp cup',
                 'laver cup',
                 'nextgen finals',
-                'next gen finals'
+                'next gen finals',
+                'next gen atp finals'
             )
         ) AS is_individual_final
     FROM matches AS m

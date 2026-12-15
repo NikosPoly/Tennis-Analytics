@@ -1,4 +1,4 @@
-"""CLI script to clean raw tennis CSVs and load them idempotently into PostgreSQL."""
+"""CLI script to clean curated or raw tennis CSVs and load them idempotently into PostgreSQL."""
 
 from __future__ import annotations
 
@@ -31,9 +31,14 @@ def _print_summary(summary: LoadSummary) -> None:
         if summary.tml_synthetic_players > 0
         else ""
     )
+    p_del = (
+        f" | {summary.players_deleted:>5,} pruned"
+        if (not summary.dry_run and summary.players_deleted > 0)
+        else ""
+    )
     print(
         f"  players         : {summary.players_prepared:>7,} prepared{synth_note}"
-        + ("" if summary.dry_run else f" | {summary.players_affected:>7,} inserted/updated")
+        + ("" if summary.dry_run else f" | {summary.players_affected:>7,} inserted/updated{p_del}")
     )
     t_del = (
         f" | {summary.tournaments_deleted:>5,} pruned"
@@ -80,7 +85,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--tour",
         default="atp",
-        help="Tour code matching data/raw/<tour>/ (default: atp)",
+        help="Tour code matching <data-dir>/<tour>/ (default: atp)",
     )
     parser.add_argument(
         "--start-year",
@@ -95,16 +100,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Optional last season year to load (default: all available files)",
     )
     parser.add_argument(
+        "--data-dir",
         "--raw-dir",
+        dest="data_dir",
         type=Path,
-        default=Path("data/raw"),
-        help="Base directory containing <tour>/ CSV files (default: data/raw)",
+        default=Path("data/curated"),
+        help="Base directory containing <tour>/ CSV files (default: data/curated; --raw-dir alias supported)",
     )
     parser.add_argument(
         "--tml-dir",
         type=Path,
         default=None,
-        help="Directory containing TennisMyLife <year>.csv files (default: <raw-dir>/tml when --tml-years is set)",
+        help="Directory containing TennisMyLife <year>.csv files (default: <data-dir>/tml when --tml-years is set)",
     )
     parser.add_argument(
         "--tml-years",
@@ -119,6 +126,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         nargs="+",
         default=None,
         help="Season year(s) whose stale DB matches/orphaned tournaments not in this load should be pruned atomically",
+    )
+    parser.add_argument(
+        "--replace-tour",
+        action="store_true",
+        help="Atomically prune stale matches, orphaned tournaments, and obsolete players for the full tour",
     )
     parser.add_argument(
         "--schema",
@@ -146,6 +158,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--start-year must be <= --end-year")
     if args.tml_dir is not None and not args.tml_years:
         parser.error("--tml-years is required when --tml-dir is specified")
+    if args.replace_tour and (args.start_year is not None or args.end_year is not None):
+        parser.error("--replace-tour cannot be combined with --start-year or --end-year")
+    if args.replace_tour and args.replace_seasons:
+        parser.error("--replace-tour cannot be combined with --replace-seasons")
 
     return args
 
@@ -158,26 +174,28 @@ def main(argv: list[str] | None = None) -> int:
         if args.dry_run:
             summary = load_tour(
                 conn=None,
-                raw_dir=args.raw_dir,
+                raw_dir=args.data_dir,
                 tour=args.tour,
                 start_year=args.start_year,
                 end_year=args.end_year,
                 tml_dir=args.tml_dir,
                 tml_years=args.tml_years,
                 replace_seasons=args.replace_seasons,
+                replace_tour=args.replace_tour,
                 dry_run=True,
             )
         else:
             with get_connection() as conn:
                 summary = load_tour(
                     conn=conn,
-                    raw_dir=args.raw_dir,
+                    raw_dir=args.data_dir,
                     tour=args.tour,
                     start_year=args.start_year,
                     end_year=args.end_year,
                     tml_dir=args.tml_dir,
                     tml_years=args.tml_years,
                     replace_seasons=args.replace_seasons,
+                    replace_tour=args.replace_tour,
                     ensure_schema=not args.skip_schema,
                     schema_path=args.schema,
                     dry_run=False,

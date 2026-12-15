@@ -14,6 +14,7 @@ from tennis_analytics.prediction.inference import (
     InferenceContext,
     PlayerProfile,
     load_inference_context,
+    normalize_indoor,
     normalize_surface,
     predict_match,
     replay_player_state_tracker,
@@ -55,7 +56,8 @@ def _make_in_memory_fixture() -> tuple[InferenceContext, object, object]:
                     "match_num": i + 1,
                     "round": "R32",
                     "surface": surf,
-                    "tourney_level": "G" if i % 6 == 0 else "A",
+                    "indoor": "I" if i % 4 == 0 else "O",
+                    "tourney_level": "G" if i % 6 == 0 else ("500" if i % 2 == 0 else "250"),
                     "best_of": 5 if i % 6 == 0 else 3,
                     "draw_size": 32,
                     "completion_status": "completed",
@@ -229,6 +231,24 @@ def test_player_resolution_and_validation_errors() -> None:
 
     with pytest.raises(ValueError, match="Unsupported surface"):
         normalize_surface("Ice")
+    with pytest.raises(ValueError, match="Unsupported indoor"):
+        normalize_indoor("Roof")
+    assert normalize_indoor("indoor") == "I"
+    assert normalize_indoor("outdoor") == "O"
+    assert normalize_indoor(None) is None
+
+    # Curated 500/250 levels and indoor context preserve exact order symmetry.
+    pred_in = predict_match(
+        "Player 1", "Player 9", surface="Hard", tourney_level="500", indoor="indoor", context=ctx, artifact=lr_artifact
+    )
+    pred_in_rev = predict_match(
+        "Player 9", "Player 1", surface="Hard", tourney_level="500", indoor="I", context=ctx, artifact=lr_artifact
+    )
+    assert pred_in.indoor == "I"
+    assert pred_in.tourney_level == "500"
+    assert pred_in.features["indoor_code"] == 1.0
+    assert pred_in.features["tourney_level_code"] == 3.0
+    assert pred_in.p_player_a_win + pred_in_rev.p_player_a_win == pytest.approx(1.0, abs=1e-12)
 
 
 # =============================================================================

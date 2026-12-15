@@ -22,12 +22,14 @@ MAX_VALID_SEASON = 2100
 PLAYERS_COLUMNS: tuple[str, ...] = (
     "tour",
     "player_id",
+    "atp_id",
     "name_first",
     "name_last",
     "hand",
     "birth_date",
     "birth_year",
     "ioc",
+    "country_history",
     "height_cm",
     "wikidata_id",
 )
@@ -39,6 +41,7 @@ TOURNAMENTS_COLUMNS: tuple[str, ...] = (
     "tourney_name",
     "surface",
     "tourney_level",
+    "indoor",
     "draw_size",
     "tourney_date",
 )
@@ -158,6 +161,12 @@ def clean_text_series(series: pd.Series) -> pd.Series:
         .str.replace(r"\s+", " ", regex=True)
     )
     return cleaned.mask(cleaned == "", pd.NA)
+
+
+def clean_indoor_series(series: pd.Series) -> pd.Series:
+    """Normalize tournament `indoor` values to `'I'`, `'O'`, or `pd.NA`."""
+    cleaned = clean_text_series(series).str.upper()
+    return cleaned.where(cleaned.isin(["I", "O"]), pd.NA)
 
 
 def _normalize_yyyymmdd_strings(series: pd.Series) -> pd.Series:
@@ -292,7 +301,7 @@ def detect_stat_anomalies(df: pd.DataFrame) -> pd.Series:
 
 
 def clean_players(df: pd.DataFrame, tour: str = "atp") -> pd.DataFrame:
-    """Clean raw `<tour>_players.csv` rows to match the `players` table schema."""
+    """Clean raw or curated `<tour>_players.csv` rows to match the `players` table schema."""
     normalized_tour = normalize_tour(tour)
     _validate_required_columns(df, _REQUIRED_PLAYER_RAW_COLUMNS, context="players")
 
@@ -303,6 +312,20 @@ def clean_players(df: pd.DataFrame, tour: str = "atp") -> pd.DataFrame:
     if player_id.duplicated().any():
         dup_ids = player_id[player_id.duplicated()].unique()[:5].tolist()
         raise ValueError(f"Duplicate player_id value(s) found: {dup_ids}")
+
+    if "atp_id" in df.columns:
+        atp_id = clean_text_series(df["atp_id"])
+        non_null_atp = atp_id.dropna()
+        if non_null_atp.duplicated().any():
+            dup_atp = non_null_atp[non_null_atp.duplicated()].unique()[:5].tolist()
+            raise ValueError(f"Duplicate atp_id value(s) found: {dup_atp}")
+    else:
+        atp_id = pd.Series(pd.NA, index=df.index, dtype="string")
+
+    if "country_history" in df.columns:
+        country_history = clean_text_series(df["country_history"])
+    else:
+        country_history = pd.Series(pd.NA, index=df.index, dtype="string")
 
     birth_date, birth_year = parse_dob(df["dob"])
     height_cm = _to_nullable_int(
@@ -315,12 +338,14 @@ def clean_players(df: pd.DataFrame, tour: str = "atp") -> pd.DataFrame:
         {
             "tour": pd.Series(normalized_tour, index=df.index, dtype="string"),
             "player_id": player_id,
+            "atp_id": atp_id,
             "name_first": clean_text_series(df["name_first"]),
             "name_last": clean_text_series(df["name_last"]),
             "hand": clean_text_series(df["hand"]),
             "birth_date": birth_date,
             "birth_year": birth_year,
             "ioc": clean_text_series(df["ioc"]),
+            "country_history": country_history,
             "height_cm": height_cm,
             "wikidata_id": clean_text_series(df["wikidata_id"]),
         }
@@ -358,18 +383,31 @@ def extract_tournaments(matches_df: pd.DataFrame, tour: str = "atp") -> pd.DataF
         dtype="object",
     )
 
+    if "indoor" in matches_df.columns:
+        indoor = clean_indoor_series(matches_df["indoor"])
+    else:
+        indoor = pd.Series(pd.NA, index=matches_df.index, dtype="string")
+
     extracted = pd.DataFrame(
         {
             "tourney_id": tourney_id,
             "tourney_name": tourney_name,
             "surface": clean_text_series(matches_df["surface"]),
             "tourney_level": clean_text_series(matches_df["tourney_level"]),
+            "indoor": indoor,
             "draw_size": _to_nullable_int(matches_df["draw_size"], min_value=1),
             "tourney_date": tourney_date,
         }
     )
 
-    attr_cols = ["tourney_name", "surface", "tourney_level", "draw_size", "tourney_date"]
+    attr_cols = [
+        "tourney_name",
+        "surface",
+        "tourney_level",
+        "indoor",
+        "draw_size",
+        "tourney_date",
+    ]
     nunique = extracted.groupby("tourney_id", sort=False)[attr_cols].nunique(dropna=False)
     inconsistent_ids = nunique.index[(nunique > 1).any(axis=1)].tolist()
     if inconsistent_ids:

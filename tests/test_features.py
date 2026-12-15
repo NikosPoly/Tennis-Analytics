@@ -19,6 +19,8 @@ from tennis_analytics.prediction.features import (
     PlayerPreMatchSnapshot,
     build_feature_dataset,
     compute_pair_features,
+    encode_indoor,
+    encode_tourney_level,
     fetch_matches_for_features,
     negate_antisymmetric_features,
 )
@@ -127,6 +129,19 @@ def test_no_forbidden_leakage_columns_in_feature_lists() -> None:
     assert set(ALL_FEATURE_COLUMNS).isdisjoint(FORBIDDEN_LEAKAGE_COLUMNS)
     assert len(set(ALL_FEATURE_COLUMNS)) == len(ALL_FEATURE_COLUMNS)
     assert set(ANTISYMMETRIC_FEATURE_COLUMNS).isdisjoint(set(CONTEXT_FEATURE_COLUMNS))
+    assert "indoor_code" in CONTEXT_FEATURE_COLUMNS
+
+    # Curated 250/500 levels and indoor encodings are distinct and stable.
+    assert encode_tourney_level("G") == 0
+    assert encode_tourney_level("500") == 3
+    assert encode_tourney_level("250") == 4
+    assert encode_tourney_level("A") == 5
+    assert encode_tourney_level(None) == -1
+
+    assert encode_indoor("O") == 0
+    assert encode_indoor(" i ") == 1
+    assert encode_indoor(None) == -1
+    assert encode_indoor("unknown") == -1
 
 
 def test_compute_pair_features_exact_antisymmetry() -> None:
@@ -496,3 +511,7 @@ def test_fetch_and_build_atp_feature_dataset_from_postgres(
     assert 0.48 <= win_rate <= 0.52
     assert not dataset["overall_elo_diff"].isna().any()
     assert not dataset["blended_elo_diff"].isna().any()
+    assert set(dataset["indoor_code"].unique()) <= {-1.0, 0.0, 1.0}
+    assert (dataset["indoor_code"] >= 0.0).sum() > 70_000
+    assert (dataset["tourney_level_code"] == 3.0).sum() > 9_000  # ATP 500
+    assert (dataset["tourney_level_code"] == 4.0).sum() > 25_000  # ATP 250

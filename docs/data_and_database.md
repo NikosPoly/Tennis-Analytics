@@ -1,6 +1,6 @@
 # Data Validation, PostgreSQL Schema & SQL Analytics
 
-Reference documentation for the data layer: raw CSV validation findings (`scripts/validation/`), TML hybrid adapter (`src/tennis_analytics/tml.py`), pure DataFrame cleaning (`src/tennis_analytics/cleaning.py`), idempotent bulk loading (`src/tennis_analytics/db.py`, `src/tennis_analytics/loader.py`, `scripts/load_db.py`), PostgreSQL schema (`sql/schema.sql`), and SQL analytics views (`sql/views.sql`, `scripts/apply_views.py`, `notebooks/01_eda_atp_overview.ipynb`).
+Reference documentation for the data layer: raw CSV validation findings (`scripts/validation/`), curated reconciliation pipeline (`src/tennis_analytics/reconcile_*.py`, `scripts/reconcile_data.py`), TML hybrid adapter (`src/tennis_analytics/tml.py`), pure DataFrame cleaning (`src/tennis_analytics/cleaning.py`), idempotent bulk loading (`src/tennis_analytics/db.py`, `src/tennis_analytics/loader.py`, `scripts/load_db.py`), PostgreSQL schema (`sql/schema.sql`), and SQL analytics views (`sql/views.sql`, `scripts/apply_views.py`, `notebooks/01_eda_atp_overview.ipynb`).
 
 ---
 
@@ -44,13 +44,13 @@ tournaments (tour, tourney_id) ◄───────────┘
 ```
 
 - **Multi-tour & defensive:** Every natural key includes lowercase `tour` (`'atp'`, future `'wta'`). Categorical columns (`surface`, `tourney_level`, `round`, `hand`, `entry`, `completion_status`) use `TEXT` instead of rigid SQL `ENUM`s, and non-essential columns remain nullable with universal `CHECK` constraints so pre-2000 ATP or WTA loads without schema migrations.
-- **Current loaded row counts (`ATP 2000–2025` Sackmann + full `2026` TML):** `players`: **66,916** (`+4` synthetic 2026 debutants) · `tournaments`: **3,815** · `matches`: **80,680** (`77,820` completed, `2,397` retired, `431` walkover, `21` default, `11` abandoned; `5` `has_stat_anomaly`) · `match_elo`: **80,680** (`80,217` rated, `463` skipped, `53` `surface IS NULL`).
+- **Current loaded row counts (curated `ATP 2000–2026` from `data/curated/atp/`):** `players`: **66,887** (`66,912 - 29` collapsed Sackmann duplicates `+ 4` synthetic 2026 debutants) · `tournaments`: **3,822** (`indoor` populated on regular tour + verified Davis Cup ties; clean `250`/`500`/`O`/`F` levels) · `matches`: **80,788** (`77,911` completed, `2,415` retired, `431` walkover, `21` default, `10` abandoned; **`0`** `has_stat_anomaly`) · `match_elo`: **80,788** (`80,326` rated, `462` skipped).
 
 ### `players` — PK `(tour, player_id)`
-Canonical static/latest metadata from `<tour>_players.csv` (`name_first`, `name_last`, `hand`, `birth_date`, `birth_year`, `ioc`, `height_cm`, `wikidata_id`). Constraints enforce lowercase non-empty `tour`, `birth_year BETWEEN 1800 AND 2100`, `birth_date`–`birth_year` agreement, and `height_cm BETWEEN 140 AND 230`. Indexed on `(tour, name_last)`.
+Canonical static/latest metadata from `<tour>_players.csv` (`atp_id`, `name_first`, `name_last`, `hand`, `birth_date`, `birth_year`, `ioc`, `country_history`, `height_cm`, `wikidata_id`). Constraints enforce lowercase non-empty `tour`, non-empty `atp_id` with partial unique index `uq_players_tour_atp_id` (`WHERE atp_id IS NOT NULL`), `birth_year BETWEEN 1800 AND 2100`, `birth_date`–`birth_year` agreement, and `height_cm BETWEEN 140 AND 230`. Indexed on `(tour, name_last)`.
 
 ### `tournaments` — PK `(tour, tourney_id)`
-One row per tournament (`season`, `tourney_name`, `surface`, `tourney_level`, `draw_size`, `tourney_date`). `season` is derived from the leading 4 digits of `tourney_id` (not `tourney_date`, since e.g. `2025-9900` United Cup starts `2024-12-27`); `tourney_date` is the tournament start week. Indexed on `(tour, tourney_date, tourney_id)`, `(tour, season)`, and `(tour, surface)`.
+One row per tournament (`season`, `tourney_name`, `surface`, `tourney_level`, `indoor`, `draw_size`, `tourney_date`). `season` is derived from the leading 4 digits of `tourney_id` (not `tourney_date`, since e.g. `2025-9900` United Cup starts `2024-12-27`); `tourney_date` is the tournament start week; `indoor` is `'I'`, `'O'`, or `NULL`. Indexed on `(tour, tourney_date, tourney_id)`, `(tour, season)`, and `(tour, surface)`.
 
 ### `matches` — PK `match_uid`, `UNIQUE (tour, tourney_id, match_num)`
 - **Keys & context:** `match_uid = '<tour>:<tourney_id>:<match_num>'`, `round`, `best_of > 0`, `score`, `completion_status`, `minutes > 0`, `has_stat_anomaly`.
@@ -74,29 +74,29 @@ All transformations in `src/tennis_analytics/cleaning.py` are pure DataFrame fun
 6. Never store missing values as `0`: null `minutes <= 0` and null all 18 serve/BP stats for walkovers and rows where both `w_svpt == 0` and `l_svpt == 0` (preserving valid early retirements where only one player never served).
 7. Flag serve/BP arithmetic inconsistencies via `has_stat_anomaly = TRUE` without dropping rows.
 
-### Shared DB Helpers (`db.py`), `COPY` Staging Upsert & Season Replacement
+### Shared DB Helpers (`db.py`), Curated Ingestion & Atomic Tour Refresh
 `src/tennis_analytics/db.py` centralizes `.env` config (`DatabaseConfig`), `get_connection()`, `apply_schema()`, `apply_views()`, `query_dataframe()`, canonical `ROUND_ORDER` / `round_order_sql_case()`, and `upsert_dataframe()`. Both CSV ingestion (`loader.py`) and Elo persistence (`elo.py`) stream native Python tuples via PostgreSQL `COPY` into `CREATE TEMP TABLE _stage_<table> ... ON COMMIT DROP` and run a set-based `INSERT ... ON CONFLICT DO UPDATE ... WHERE (...) IS DISTINCT FROM (...)` inside one atomic transaction (`0` rows modified on unchanged re-runs).
 
-When replacing a season across upstream sources whose `tourney_id` zero-padding or `match_num` conventions differ (e.g. Sackmann partial `2026` → TML full `2026`), `load_db.py --tml-years 2026 --replace-seasons 2026` atomically prunes stale `matches` in those `(tour, season)` rows not present in the new batch (cascading to `match_elo`) and removes orphaned `tournaments` with zero remaining matches — remaining strictly `0`-write idempotent on re-runs.
+By default, `scripts/load_db.py` loads the curated dataset from `data/curated/<tour>/` (generated by `scripts/reconcile_data.py`, resolving 4-char `atp_id`s in match CSVs to canonical integer `player_id`s via `atp_players.csv`; `--raw-dir data/raw` remains supported for raw Sackmann/WTA ingestion). Passing `--replace-tour` atomically prunes stale matches (cascading to `match_elo`), orphaned tournaments, and collapsed duplicate players in one transaction — remaining strictly `0`-write, `0`-delete idempotent on re-runs.
 
 ```bash
-python scripts/validation/validate_tml.py data/raw/tml/2026.csv              # audit TML normalization & player cross-walk
-python scripts/load_db.py --tml-years 2026 --replace-seasons 2026 --dry-run  # preview full 2000-2026 hybrid load
-python scripts/load_db.py --tml-years 2026 --replace-seasons 2026            # load Sackmann 2000-2025 + TML 2026 atomically
-python scripts/apply_views.py                                                # apply idempotent SQL analytics views
+python scripts/reconcile_data.py --export-conflicts  # build curated 2000-2026+ CSVs from untouched data/raw/
+python scripts/load_db.py --replace-tour --dry-run   # preview curated load without DB writes
+python scripts/load_db.py --replace-tour             # load curated ATP 2000-2026 atomically (idempotent)
+python scripts/apply_views.py                        # apply idempotent SQL analytics views
 ```
 
 ---
 
 ## 4. SQL Analytics Views & Conventions (`sql/views.sql`)
 
-All views use `CREATE OR REPLACE VIEW`, include `tour`, and are verified by `tests/test_views.py`:
+All views are applied idempotently inside one transaction, include `tour`, and are verified by `tests/test_views.py`:
 
 | View | Grain | ATP Rows (`2000–2026`) | Purpose |
 | --- | --- | ---: | --- |
-| `v_match_details` | 1 row per `match_uid` | `80,680` | Denormalized matches + tournaments + winner/loser metadata, `round_order`, and `is_upset` |
-| `v_player_career_stats` | 1 row per `(tour, player_id, surface)` | `8,641` | Career (`surface = 'All'`) and per-surface W–L records, individual titles, and weighted serve/return stats |
-| `v_head_to_head` | 1 row per `(tour, player_a_id, player_b_id, surface)` | `101,448` | Canonical unordered rivalries (`player_a_id < player_b_id`), overall (`'All'`) and per surface |
+| `v_match_details` | 1 row per `match_uid` | `80,788` | Denormalized matches + tournaments (incl. `indoor`) + winner/loser metadata, `round_order`, and `is_upset` |
+| `v_player_career_stats` | 1 row per `(tour, player_id, surface)` | `8,648` | Career (`surface = 'All'`) and per-surface W–L records, `atp_id`, `country_history`, individual titles, and weighted serve/return stats |
+| `v_head_to_head` | 1 row per `(tour, player_a_id, player_b_id, surface)` | `101,598` | Canonical unordered rivalries (`player_a_id < player_b_id`), overall (`'All'`) and per surface |
 
 ### Canonical `round_order`
 Chronological ordering across SQL views, Elo, and ML pipelines sorts deterministically by `(tourney_date, tourney_id, round_order, match_num)`:
@@ -107,7 +107,7 @@ Chronological ordering across SQL views, Elo, and ML pipelines sorts determinist
 
 ### Official ATP Record, Title & Stat Rules
 - **Walkovers:** Excluded from official W–L totals (`matches_played`, `wins`, `losses`, `win_pct`) in `v_player_career_stats` and `v_head_to_head`, while preserved in `v_match_details` and dedicated walkover count columns.
-- **Individual singles titles (`titles`, `finals_reached`):** Counts non-abandoned `round = 'F'` matches where `tourney_level IS DISTINCT FROM 'D'`, the tournament edition has exactly one final match (excluding multi-rubber team finals like World Team Cup), and `LOWER(tourney_name)` is not `'united cup'`, `'atp cup'`, `'laver cup'`, `'nextgen finals'`, or `'next gen finals'` (retaining Olympic singles gold). Verified in `tests/test_views.py` (Federer `103` titles, Nadal `1,080–228` / `92` titles, Murray `739–262` / `46` titles, Nadal–Djokovic `29–31`, Federer–Nadal `16–24` + `1` W/O).
+- **Individual singles titles (`titles`, `finals_reached`):** Counts non-abandoned `round = 'F'` matches where `tourney_level IS DISTINCT FROM 'D'`, the tournament edition has exactly one final match (excluding multi-rubber team finals like World Team Cup), and `LOWER(tourney_name)` is not `'united cup'`, `'atp cup'`, `'laver cup'`, `'nextgen finals'`, `'next gen finals'`, or `'next gen atp finals'` (retaining Olympic singles gold). Verified in `tests/test_views.py` (Federer `103` titles, Nadal `1,080–228` / `92` titles, Murray `739–262` / `46` titles, Nadal–Djokovic `29–31`, Federer–Nadal `16–24` + `1` W/O, Hyeon Chung `0` ATP titles).
 - **Surface rollups (`GROUPING SETS`):** `surface = 'All'` plus per-surface splits (`Hard`, `Clay`, `Grass`, `Carpet`, and `Unknown` for `NULL` surfaces), always summing cleanly back to `'All'`.
 - **Weighted serve & return rates:** All 11 metrics (`ace_rate`, `df_rate`, `first_serve_in_pct`, `first_serve_won_pct`, `second_serve_won_pct`, `service_pts_won_pct`, `bp_saved_pct`, `return_pts_won_pct`, `return_1st_won_pct`, `return_2nd_won_pct`, `bp_converted_pct`) are computed as weighted ratio-of-sums (`DOUBLE PRECISION` in `[0.0, 1.0]`), excluding walkovers and `has_stat_anomaly = TRUE`, with return metrics derived from opponent serve stats.
 

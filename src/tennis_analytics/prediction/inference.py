@@ -47,9 +47,18 @@ _CANONICAL_SURFACES: dict[str, str] = {
     "carpet": "Carpet",
 }
 
+_CANONICAL_INDOOR: dict[str, str] = {
+    "i": "I",
+    "indoor": "I",
+    "o": "O",
+    "outdoor": "O",
+}
+
 DEFAULT_DRAW_SIZE_BY_LEVEL: dict[str, int] = {
     "G": 128,
     "M": 64,
+    "500": 32,
+    "250": 28,
     "A": 32,
     "F": 8,
     "O": 64,
@@ -111,6 +120,7 @@ class MatchPrediction:
     h2h_surface_b_wins: int | None
     features: dict[str, float]
     top_drivers: tuple[FeatureDriver, ...]
+    indoor: str | None = None
 
 
 @dataclass(slots=True)
@@ -187,8 +197,23 @@ def normalize_surface(surface: str | None) -> str | None:
     return canonical
 
 
+def normalize_indoor(indoor: str | None) -> str | None:
+    """Normalize court setting string to canonical `'I'` (indoor), `'O'` (outdoor), or `None`."""
+    if indoor is None:
+        return None
+    cleaned = indoor.strip()
+    if not cleaned:
+        return None
+    canonical = _CANONICAL_INDOOR.get(cleaned.lower())
+    if canonical is None:
+        raise ValueError(
+            f"Unsupported indoor value {indoor!r}. Expected 'I'/'indoor' or 'O'/'outdoor'."
+        )
+    return canonical
+
+
 def normalize_tourney_level(tourney_level: str | None) -> str | None:
-    """Normalize tournament level code to uppercase (`G`, `M`, `A`, `F`, `O`, `D`)."""
+    """Normalize tournament level code to uppercase (`G`, `M`, `500`, `250`, `F`, `O`, `D`, `A`)."""
     if tourney_level is None:
         return None
     cleaned = tourney_level.strip().upper()
@@ -358,9 +383,10 @@ def predict_match(
     player_a: int | str,
     player_b: int | str,
     surface: str | None = "Hard",
-    tourney_level: str | None = "A",
+    tourney_level: str | None = "250",
     best_of: int = 3,
     *,
+    indoor: str | None = None,
     draw_size: int | None = None,
     match_date: date | None = None,
     tour: str = "atp",
@@ -377,6 +403,7 @@ def predict_match(
     """
     normalized_tour = normalize_tour(tour)
     canonical_surface = normalize_surface(surface)
+    canonical_indoor = normalize_indoor(indoor)
     canonical_level = normalize_tourney_level(tourney_level)
     if best_of <= 0:
         raise ValueError(f"best_of must be positive, got {best_of!r}.")
@@ -464,6 +491,7 @@ def predict_match(
         snap_a,
         snap_b,
         surface=canonical_surface,
+        indoor=canonical_indoor,
         tourney_level=canonical_level,
         best_of=best_of,
         draw_size=effective_draw_size,
@@ -522,6 +550,7 @@ def predict_match(
         player_b_id=prof_b.player_id,
         player_b_name=prof_b.full_name,
         surface=canonical_surface,
+        indoor=canonical_indoor,
         tourney_level=canonical_level,
         best_of=best_of,
         match_date=effective_date,

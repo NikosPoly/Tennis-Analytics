@@ -57,6 +57,7 @@ class LoadWriteResult:
     players_affected: int
     tournaments_affected: int
     matches_affected: int
+    players_deleted: int = 0
     tournaments_deleted: int = 0
     matches_deleted: int = 0
 
@@ -80,6 +81,7 @@ class LoadSummary:
     dry_run: bool = False
     tml_files: int = 0
     tml_synthetic_players: int = 0
+    players_deleted: int = 0
     tournaments_deleted: int = 0
     matches_deleted: int = 0
 
@@ -197,18 +199,83 @@ def _count_sackmann_player_matches(
 
 
 def read_raw_players(players_path: Path) -> pd.DataFrame:
-    """Read raw `<tour>_players.csv`, keeping `dob` as string so partial dates stay intact."""
+    """Read raw or curated `<tour>_players.csv`, keeping string codes intact."""
     if not players_path.is_file():
         raise FileNotFoundError(f"Players CSV not found: {players_path}")
-    return pd.read_csv(players_path, dtype={"dob": "string"}, low_memory=False)
+    return pd.read_csv(
+        players_path,
+        dtype={"dob": "string", "atp_id": "string", "country_history": "string"},
+        low_memory=False,
+    )
 
 
 def read_raw_matches(match_paths: Sequence[Path]) -> pd.DataFrame:
-    """Read and concatenate one or more raw `<tour>_matches_YYYY.csv` files."""
+    """Read and concatenate one or more raw or curated `<tour>_matches_YYYY.csv` files."""
     if not match_paths:
         raise ValueError("match_paths must contain at least one CSV path.")
     frames = [pd.read_csv(path, low_memory=False) for path in match_paths]
     return pd.concat(frames, ignore_index=True)
+
+
+def _resolve_curated_match_player_ids(
+    matches_raw: pd.DataFrame,
+    players_cleaned: pd.DataFrame,
+) -> pd.DataFrame:
+    """Map curated match `winner_id`/`loser_id` (4-char `atp_id`) to integer `player_id`.
+
+    When `players_cleaned` has no populated `atp_id` values (raw Sackmann / WTA
+    input), returns `matches_raw` unchanged. Otherwise translates every `atp_id`
+    to its canonical integer `player_id`, still accepting numeric Sackmann IDs
+    for players without an `atp_id`.
+    """
+    if matches_raw.empty or "atp_id" not in players_cleaned.columns:
+        return matches_raw
+
+    has_atp_id = players_cleaned["atp_id"].notna()
+    if not has_atp_id.any():
+        return matches_raw
+
+    atp_to_pid: dict[str, int] = dict(
+        zip(
+            players_cleaned.loc[has_atp_id, "atp_id"].astype(str).tolist(),
+            players_cleaned.loc[has_atp_id, "player_id"].astype(int).tolist(),
+            strict=True,
+        )
+    )
+
+    resolved = matches_raw.copy()
+    for col in ("winner_id", "loser_id"):
+        if col not in resolved.columns:
+            continue
+        mapped_ids: list[int | None] = []
+        unknown: list[str] = []
+        for raw_val in resolved[col].tolist():
+            if raw_val is None or pd.isna(raw_val):
+                mapped_ids.append(None)
+                continue
+            text = re.sub(r"\.0$", "", str(raw_val).strip())
+            if not text:
+                mapped_ids.append(None)
+                continue
+            pid = atp_to_pid.get(text)
+            if pid is not None:
+                mapped_ids.append(pid)
+                continue
+            if re.fullmatch(r"-?\d+", text):
+                mapped_ids.append(int(text))
+                continue
+            unknown.append(text)
+            mapped_ids.append(None)
+
+        if unknown:
+            sample = sorted(set(unknown))[:5]
+            raise ValueError(
+                f"Found {len(unknown)} unmapped curated {col} value(s) absent from "
+                f"players.atp_id: {sample}"
+            )
+        resolved[col] = pd.array(mapped_ids, dtype="Int64")
+
+    return resolved
 
 
 def prepare_tour_data(
@@ -298,8 +365,9 @@ def prepare_tour_data(
     )
 
     players = clean_players(players_raw, tour=normalized_tour)
-    tournaments = extract_tournaments(matches_raw, tour=normalized_tour)
-    matches = clean_matches(matches_raw, tour=normalized_tour)
+    matches_for_cleaning = _resolve_curated_match_player_ids(matches_raw, players)
+    tournaments = extract_tournaments(matches_for_cleaning, tour=normalized_tour)
+    matches = clean_matches(matches_for_cleaning, tour=normalized_tour)
 
     anomaly_uids = tuple(
         matches.loc[matches["has_stat_anomaly"], "match_uid"].astype(str).tolist()
@@ -344,16 +412,21 @@ def load_prepared_data(
     ensure_schema: bool = True,
     schema_path: Path = DEFAULT_SCHEMA_PATH,
     replace_seasons: Sequence[int] | None = None,
+    replace_tour: bool = False,
 ) -> LoadWriteResult:
     """Load cleaned players, tournaments, and matches atomically in FK order.
 
-    When `replace_seasons` is provided, stale `matches` in those `(tour, season)`
-    buckets whose `match_uid` is absent from `prepared.matches` are deleted
-    inside the same transaction (cascading to `match_elo`), followed by pruning
-    any orphaned `tournaments` in those seasons with zero remaining matches.
-    Re-running with identical input deletes and updates 0 rows.
+    When `replace_tour` is True, stale `matches`, orphaned `tournaments`, and
+    obsolete `players` (e.g. collapsed duplicate IDs) for `prepared.tour` absent
+    from `prepared` are pruned atomically inside the same transaction.
+    When `replace_seasons` is provided instead, pruning is scoped to those
+    `(tour, season)` buckets only. Re-running with identical input deletes and
+    updates 0 rows.
     """
     seasons_to_replace = sorted(set(int(s) for s in replace_seasons)) if replace_seasons else []
+    if replace_tour and seasons_to_replace:
+        raise ValueError("replace_tour cannot be combined with replace_seasons.")
+
     if seasons_to_replace:
         prepared_seasons = set(prepared.tournaments["season"].dropna().astype(int).tolist())
         missing_seasons = [s for s in seasons_to_replace if s not in prepared_seasons]
@@ -366,10 +439,37 @@ def load_prepared_data(
     if ensure_schema:
         apply_schema(conn, schema_path=schema_path)
 
+    players_deleted = 0
     matches_deleted = 0
     tournaments_deleted = 0
 
     with conn.transaction():
+        if replace_tour:
+            keep_pids = prepared.players["player_id"].dropna().astype(int).tolist()
+            with conn.cursor() as cur:
+                cur.execute("DROP TABLE IF EXISTS pg_temp._keep_player_ids")
+                cur.execute(
+                    "CREATE TEMP TABLE _keep_player_ids (player_id INTEGER PRIMARY KEY) ON COMMIT DROP"
+                )
+                with cur.copy("COPY _keep_player_ids (player_id) FROM STDIN") as copy:
+                    for pid in keep_pids:
+                        copy.write_row((pid,))
+                # Clear atp_id on obsolete players about to be pruned so unique (tour, atp_id) cannot collide.
+                cur.execute(
+                    """
+                    UPDATE players AS p
+                    SET atp_id = NULL
+                    WHERE p.tour = %s
+                      AND p.atp_id IS NOT NULL
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM _keep_player_ids AS k
+                          WHERE k.player_id = p.player_id
+                      )
+                    """,
+                    (prepared.tour,),
+                )
+
         players_affected = upsert_dataframe(
             conn,
             "players",
@@ -385,23 +485,26 @@ def load_prepared_data(
             conflict_columns=("tour", "tourney_id"),
         )
 
-        if seasons_to_replace:
-            season_tourney_ids = set(
-                prepared.tournaments.loc[
-                    prepared.tournaments["season"].isin(seasons_to_replace),
-                    "tourney_id",
-                ]
-                .astype(str)
-                .tolist()
-            )
-            keep_uids = (
-                prepared.matches.loc[
-                    prepared.matches["tourney_id"].astype(str).isin(season_tourney_ids),
-                    "match_uid",
-                ]
-                .astype(str)
-                .tolist()
-            )
+        if replace_tour or seasons_to_replace:
+            if replace_tour:
+                keep_uids = prepared.matches["match_uid"].astype(str).tolist()
+            else:
+                season_tourney_ids = set(
+                    prepared.tournaments.loc[
+                        prepared.tournaments["season"].isin(seasons_to_replace),
+                        "tourney_id",
+                    ]
+                    .astype(str)
+                    .tolist()
+                )
+                keep_uids = (
+                    prepared.matches.loc[
+                        prepared.matches["tourney_id"].astype(str).isin(season_tourney_ids),
+                        "match_uid",
+                    ]
+                    .astype(str)
+                    .tolist()
+                )
             with conn.cursor() as cur:
                 cur.execute("DROP TABLE IF EXISTS pg_temp._keep_match_uids")
                 cur.execute(
@@ -410,22 +513,36 @@ def load_prepared_data(
                 with cur.copy("COPY _keep_match_uids (match_uid) FROM STDIN") as copy:
                     for uid in keep_uids:
                         copy.write_row((uid,))
-                cur.execute(
-                    """
-                    DELETE FROM matches AS m
-                    USING tournaments AS t
-                    WHERE m.tour = t.tour
-                      AND m.tourney_id = t.tourney_id
-                      AND m.tour = %s
-                      AND t.season = ANY(%s)
-                      AND NOT EXISTS (
-                          SELECT 1
-                          FROM _keep_match_uids AS k
-                          WHERE k.match_uid = m.match_uid
-                      )
-                    """,
-                    (prepared.tour, seasons_to_replace),
-                )
+                if replace_tour:
+                    cur.execute(
+                        """
+                        DELETE FROM matches AS m
+                        WHERE m.tour = %s
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM _keep_match_uids AS k
+                              WHERE k.match_uid = m.match_uid
+                          )
+                        """,
+                        (prepared.tour,),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        DELETE FROM matches AS m
+                        USING tournaments AS t
+                        WHERE m.tour = t.tour
+                          AND m.tourney_id = t.tourney_id
+                          AND m.tour = %s
+                          AND t.season = ANY(%s)
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM _keep_match_uids AS k
+                              WHERE k.match_uid = m.match_uid
+                          )
+                        """,
+                        (prepared.tour, seasons_to_replace),
+                    )
                 matches_deleted = max(cur.rowcount, 0)
 
         matches_affected = upsert_dataframe(
@@ -436,7 +553,43 @@ def load_prepared_data(
             conflict_columns=("match_uid",),
         )
 
-        if seasons_to_replace:
+        if replace_tour:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    DELETE FROM tournaments AS t
+                    WHERE t.tour = %s
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM matches AS m
+                          WHERE m.tour = t.tour
+                            AND m.tourney_id = t.tourney_id
+                      )
+                    """,
+                    (prepared.tour,),
+                )
+                tournaments_deleted = max(cur.rowcount, 0)
+
+                cur.execute(
+                    """
+                    DELETE FROM players AS p
+                    WHERE p.tour = %s
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM _keep_player_ids AS k
+                          WHERE k.player_id = p.player_id
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM matches AS m
+                          WHERE m.tour = p.tour
+                            AND (m.winner_id = p.player_id OR m.loser_id = p.player_id)
+                      )
+                    """,
+                    (prepared.tour,),
+                )
+                players_deleted = max(cur.rowcount, 0)
+        elif seasons_to_replace:
             with conn.cursor() as cur:
                 cur.execute(
                     """
@@ -458,6 +611,7 @@ def load_prepared_data(
         players_affected=players_affected,
         tournaments_affected=tournaments_affected,
         matches_affected=matches_affected,
+        players_deleted=players_deleted,
         tournaments_deleted=tournaments_deleted,
         matches_deleted=matches_deleted,
     )
@@ -473,11 +627,17 @@ def load_tour(
     tml_dir: Path | None = None,
     tml_years: Sequence[int] | None = None,
     replace_seasons: Sequence[int] | None = None,
+    replace_tour: bool = False,
     ensure_schema: bool = True,
     schema_path: Path = DEFAULT_SCHEMA_PATH,
     dry_run: bool = False,
 ) -> LoadSummary:
     """End-to-end helper: read, clean, and (unless dry_run) bulk-upsert a tour."""
+    if replace_tour and (start_year is not None or end_year is not None):
+        raise ValueError("replace_tour cannot be combined with start_year or end_year filters.")
+    if replace_tour and replace_seasons:
+        raise ValueError("replace_tour cannot be combined with replace_seasons.")
+
     started = time.perf_counter()
     prepared = prepare_tour_data(
         raw_dir,
@@ -496,7 +656,7 @@ def load_tour(
                 raise ValueError(
                     f"replace_seasons {missing_seasons} not present in prepared data."
                 )
-        write_result = LoadWriteResult(0, 0, 0, 0, 0)
+        write_result = LoadWriteResult(0, 0, 0, 0, 0, 0)
     else:
         if conn is None:
             raise ValueError("conn is required when dry_run is False.")
@@ -506,6 +666,7 @@ def load_tour(
             ensure_schema=ensure_schema,
             schema_path=schema_path,
             replace_seasons=replace_seasons,
+            replace_tour=replace_tour,
         )
 
     elapsed = time.perf_counter() - started
@@ -525,6 +686,7 @@ def load_tour(
         dry_run=dry_run,
         tml_files=len(prepared.tml_files),
         tml_synthetic_players=prepared.tml_synthetic_players,
+        players_deleted=write_result.players_deleted,
         tournaments_deleted=write_result.tournaments_deleted,
         matches_deleted=write_result.matches_deleted,
     )

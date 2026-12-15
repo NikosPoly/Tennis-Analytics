@@ -3,7 +3,7 @@
 An end-to-end data project on professional tennis matches: load the data into
 PostgreSQL, analyse it and predict match winners.
 
-**Status:** v1 complete (Milestones 1–5) + v2 Milestones 6–7 complete: ATP `2000–2026` full-season dataset (`2000–2025` Jeff Sackmann + full `2026` TennisMyLife through `2026-11-29`), PostgreSQL schema & idempotent bulk loader, SQL analytics views (`v_match_details`, `v_player_career_stats`, `v_head_to_head`), chronological overall & surface Elo ratings (`match_elo`), leakage-free ML match prediction (Symmetric Logistic Regression & LightGBM + `predict_match` inference), interactive Streamlit explorer & matchup app (`app/streamlit_app.py`), automated tests (`69` tests), and exploratory/evaluation notebooks.
+**Status:** v1 complete (Milestones 1–5) + v2 Milestones 6–7.5 complete: curated ATP `2000–2026` dataset (`66,887` players, `3,822` tournaments, `80,788` matches, `0` stat anomalies — reconciled `2000–2025` Jeff Sackmann + TennisMyLife & curated `2026` live TML through `2026-11-29` with `atp_id`, `country_history`, `indoor`, and `250`/`500` levels), PostgreSQL schema & idempotent bulk loader, SQL analytics views (`v_match_details`, `v_player_career_stats`, `v_head_to_head`), chronological overall & surface Elo ratings (`match_elo`), leakage-free ML match prediction (`39` features; Symmetric Logistic Regression & LightGBM + `predict_match` inference), interactive Streamlit explorer & matchup app (`app/streamlit_app.py`), automated tests (`87` tests), and exploratory/evaluation notebooks.
 
 ## Requirements
 
@@ -39,21 +39,18 @@ python scripts/validation/validate_matches.py data/raw/atp/atp_matches_*.csv
 python scripts/validation/validate_players.py data/raw/atp/atp_matches_*.csv
 ```
 
-### 3. Clean and load into PostgreSQL
+### 3. Reconcile & load into PostgreSQL
 
-`scripts/load_db.py` applies `sql/schema.sql` (`players`, `tournaments`, `matches`), cleans the raw CSVs, and bulk-upserts them idempotently (safe to re-run without duplicates):
-
-```bash
-python scripts/load_db.py --dry-run   # clean & validate without writing to DB
-python scripts/load_db.py             # apply schema and load all downloaded ATP seasons
-```
-
-*(Optional — Full 2026 Season Refresh via TennisMyLife):* Because the Sackmann archive stops after May 2026, you can download the complete `2026.csv` from [TennisMyLife Match Database](https://stats.tennismylife.org/tennis-match-database) into `data/raw/tml/2026.csv`, audit the normalization & player cross-walk, and atomically replace `2026`:
+Place the untouched [TennisMyLife](https://stats.tennismylife.org/tennis-match-database) season CSVs (`2000.csv`–`2026.csv`) under `data/raw/tml/`, then run `scripts/reconcile_data.py` to generate the curated 50-column dataset under git-ignored `data/curated/atp/` (combining the best of Sackmann and TML across `2000–2025` plus curated `2026+` live TML) and load it atomically with `scripts/load_db.py`:
 
 ```bash
-python scripts/validation/validate_tml.py data/raw/tml/2026.csv
-python scripts/load_db.py --tml-years 2026 --replace-seasons 2026
+python scripts/reconcile_data.py --export-conflicts  # build data/curated/atp/ from untouched data/raw/
+python scripts/load_db.py --dry-run                  # clean & validate curated load without writing to DB
+python scripts/load_db.py                            # apply schema and load curated ATP 2000-2026
+python scripts/load_db.py --replace-tour             # full-refresh an existing DB (prunes stale IDs/duplicates)
 ```
+
+*(If you only downloaded Sackmann data without TML, load directly from raw CSVs instead: `python scripts/load_db.py --raw-dir data/raw`.)*
 
 ### 4. Apply SQL analytics views & explore
 
@@ -81,7 +78,7 @@ jupyter lab notebooks/02_elo_ratings_evaluation.ipynb
 ```bash
 python scripts/train_model.py --dry-run   # benchmark without saving model artifact
 python scripts/train_model.py             # train, evaluate, and save models/atp_match_predictor.joblib
-python scripts/predict_match.py "Jannik Sinner" "Carlos Alcaraz" --surface Hard --level G --best-of 5
+python scripts/predict_match.py "Jannik Sinner" "Carlos Alcaraz" --surface Hard --level 500 --indoor I
 jupyter lab notebooks/03_match_prediction_evaluation.ipynb
 ```
 
@@ -95,7 +92,7 @@ streamlit run app/streamlit_app.py
 
 ### 8. Run tests
 
-Runs cleaning, loader, metrics, Elo, feature-leakage, modeling, inference, analytics, and chart unit tests plus PostgreSQL integration tests when the database is up:
+Runs cleaning, reconciliation, loader, metrics, Elo, feature-leakage, modeling, inference, analytics, and chart unit tests plus PostgreSQL integration tests when the database is up:
 
 ```bash
 pytest -v
@@ -105,13 +102,16 @@ pytest -v
 
 - [Project Roadmap](docs/roadmap.md)
 - [Data Validation, PostgreSQL Schema & SQL Analytics](docs/data_and_database.md)
+- [TML vs. Sackmann Dataset Audit Report](docs/tml_vs_sackmann_audit.md)
+- [Milestone 7.5 Reconciliation Plan](docs/milestone_7_5_reconciliation_plan.md)
+- [Verified Conflict Resolution Log](docs/conflict_resolution_log.md)
 - [Chronological Elo & Leakage-Free ML Match Prediction](docs/modeling.md)
 - [Interactive Explorer & Matchup App (Streamlit)](docs/streamlit_app.md)
 - [Design Decisions](docs/design_decisions.md)
 
 ## Data & License
 
-This repository is strictly for **personal, educational, and non-commercial research use**. Raw CSV files and trained model artifacts are git-ignored (`data/`, `models/`) and are never committed or redistributed.
+This repository is strictly for **personal, educational, and non-commercial research use**. Raw and curated CSV files plus trained model artifacts are git-ignored (`data/`, `models/`) and are never committed or redistributed.
 
 - **ATP `2000–2025` & Player Metadata:** Downloaded at runtime from [tennis-sackmann-archive](https://github.com/Aneeshers/tennis-sackmann-archive), an archive of **Jeff Sackmann's** (Tennis Abstract) datasets — licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (non-commercial, share-alike).
-- **Full `2026` Season Refresh (Optional):** Sourced from the [TennisMyLife (TML) Tennis Match Database](https://stats.tennismylife.org/tennis-match-database) — subject to the [TennisMyLife Data Usage Terms](https://stats.tennismylife.org/tennis-match-database#usage-terms) (personal, educational, and non-commercial research use only; no commercial use or raw CSV redistribution).
+- **TennisMyLife (`2000–2026+` Match Archive & Live Refresh):** Sourced from the [TennisMyLife (TML) Tennis Match Database](https://stats.tennismylife.org/tennis-match-database) — subject to the [TennisMyLife Data Usage Terms](https://stats.tennismylife.org/tennis-match-database#usage-terms) (personal, educational, and non-commercial research use only; no commercial use or raw CSV redistribution).
