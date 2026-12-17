@@ -22,6 +22,7 @@ from tennis_analytics.analytics import (
     fetch_head_to_head_matches,
     fetch_head_to_head_summary,
     fetch_match_catalog,
+    fetch_match_filter_options,
     fetch_player_career_stats,
     fetch_player_directory,
     fetch_player_elo_history,
@@ -373,6 +374,30 @@ def test_fetch_available_seasons_and_match_catalog(
 
     labels = build_match_catalog_labels(slams)
     assert labels.is_unique
+
+    # Cascading filter options & exact counts (e.g. Wimbledon 2015 QF -> 4 matches, Grass only).
+    wim_2015_qf = fetch_match_filter_options(
+        pg_analytics_conn,
+        tour="atp",
+        season=2015,
+        tourney_name="Wimbledon",
+        round_name="QF",
+    )
+    assert wim_2015_qf.total_matches == 4
+    assert wim_2015_qf.surfaces == ("Grass",)
+    assert wim_2015_qf.levels == ("G",)
+    assert "F" in wim_2015_qf.rounds and "QF" in wim_2015_qf.rounds
+    assert "Roland Garros" in wim_2015_qf.tournaments
+
+    rg_2015 = fetch_match_catalog(
+        pg_analytics_conn,
+        tour="atp",
+        season=2015,
+        tourney_name="Roland Garros",
+        limit=200,
+    )
+    assert len(rg_2015) == 127
+    assert (rg_2015["tourney_name"] == "Roland Garros").all()
 
     nadal_rows = atp_directory[atp_directory["player_name"] == "Rafael Nadal"]
     federer_rows = atp_directory[atp_directory["player_name"] == "Roger Federer"]

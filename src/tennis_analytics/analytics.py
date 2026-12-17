@@ -214,6 +214,18 @@ class SplitBadgeInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class MatchFilterOptions:
+    """Faceted dropdown options and exact match count for the Real Match Replay browser."""
+
+    total_matches: int
+    seasons: tuple[int, ...]
+    tournaments: tuple[str, ...]
+    levels: tuple[str, ...]
+    surfaces: tuple[str, ...]
+    rounds: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class TourOverview:
     """High-level summary of loaded data for a tour."""
 
@@ -901,6 +913,189 @@ def fetch_available_seasons(
         return [int(row[0]) for row in cur.fetchall()]
 
 
+_LEVEL_FACET_ORDER: tuple[str, ...] = ("G", "M", "F", "500", "250", "A", "O", "D")
+_SURFACE_FACET_ORDER: tuple[str, ...] = ("Hard", "Clay", "Grass", "Carpet")
+_ROUND_FACET_ORDER: tuple[str, ...] = (
+    "F",
+    "BR",
+    "SF",
+    "QF",
+    "RR",
+    "R16",
+    "R32",
+    "R64",
+    "R128",
+    "ER",
+)
+
+
+def _sort_by_preferred_order(
+    values: list[str],
+    preferred: tuple[str, ...],
+) -> tuple[str, ...]:
+    rank = {val: idx for idx, val in enumerate(preferred)}
+    return tuple(sorted(values, key=lambda v: (rank.get(v, len(preferred)), v)))
+
+
+def _build_match_filter_where(
+    *,
+    tour: str,
+    table_alias: str = "m",
+    tourney_alias: str = "m",
+    season: int | None = None,
+    tourney_level: str | None = None,
+    surface: str | None = None,
+    tourney_name: str | None = None,
+    round_name: str | None = None,
+    player_id: int | None = None,
+    opponent_id: int | None = None,
+    search_query: str | None = None,
+) -> tuple[str, list[object]]:
+    """Build parameterized WHERE SQL and params for match catalog & facet queries."""
+    if player_id is not None and opponent_id is not None and int(player_id) == int(opponent_id):
+        raise ValueError("player_id and opponent_id must be distinct when both are provided.")
+
+    normalized_tour = normalize_tour(tour)
+    m = table_alias
+    t = tourney_alias
+    clauses: list[str] = [f"{m}.tour = %s"]
+    params: list[object] = [normalized_tour]
+
+    if season is not None:
+        clauses.append(f"{t}.season = %s")
+        params.append(int(season))
+    if tourney_level is not None and tourney_level.strip():
+        clauses.append(f"{t}.tourney_level = %s")
+        params.append(tourney_level.strip().upper())
+    if surface is not None and surface.strip():
+        clauses.append(f"{t}.surface = %s")
+        params.append(surface.strip())
+    if tourney_name is not None and tourney_name.strip():
+        clauses.append(f"{t}.tourney_name = %s")
+        params.append(tourney_name.strip())
+    if round_name is not None and round_name.strip():
+        clauses.append(f"{m}.round = %s")
+        params.append(round_name.strip().upper())
+
+    if player_id is not None and opponent_id is not None:
+        pid_a, pid_b = int(player_id), int(opponent_id)
+        clauses.append(
+            f"(({m}.winner_id = %s AND {m}.loser_id = %s) "
+            f"OR ({m}.winner_id = %s AND {m}.loser_id = %s))"
+        )
+        params.extend([pid_a, pid_b, pid_b, pid_a])
+    elif player_id is not None or opponent_id is not None:
+        pid = int(player_id if player_id is not None else opponent_id)  # type: ignore[arg-type]
+        clauses.append(f"({m}.winner_id = %s OR {m}.loser_id = %s)")
+        params.extend([pid, pid])
+
+    if search_query is not None and search_query.strip():
+        pattern = f"%{search_query.strip()}%"
+        clauses.append(
+            f"({t}.tourney_name ILIKE %s OR {m}.winner_name ILIKE %s "
+            f"OR {m}.loser_name ILIKE %s OR {m}.match_uid ILIKE %s)"
+        )
+        params.extend([pattern, pattern, pattern, pattern])
+
+    return " AND ".join(clauses), params
+
+
+def fetch_match_filter_options(
+    conn: psycopg.Connection,
+    *,
+    tour: str = "atp",
+    season: int | None = None,
+    tourney_level: str | None = None,
+    surface: str | None = None,
+    tourney_name: str | None = None,
+    round_name: str | None = None,
+    player_id: int | None = None,
+    opponent_id: int | None = None,
+) -> MatchFilterOptions:
+    """Return exact match count and valid cascading dropdown options for current filters.
+
+    Each facet excludes its own filter value while honoring the remaining active
+    filters so users can switch between valid options without hitting dead-end
+    zero-result combinations.
+    """
+    from_sql = """
+    FROM matches AS m
+    JOIN tournaments AS t
+        ON t.tour = m.tour AND t.tourney_id = m.tourney_id
+    JOIN match_elo AS e
+        ON e.match_uid = m.match_uid
+    """
+
+    def _distinct_values(
+        expr: str,
+        *,
+        omit: str | None = None,
+    ) -> list[object]:
+        where_sql, params = _build_match_filter_where(
+            tour=tour,
+            table_alias="m",
+            tourney_alias="t",
+            season=None if omit == "season" else season,
+            tourney_level=None if omit == "tourney_level" else tourney_level,
+            surface=None if omit == "surface" else surface,
+            tourney_name=None if omit == "tourney_name" else tourney_name,
+            round_name=None if omit in ("round_name", "tourney_name") else round_name,
+            player_id=player_id,
+            opponent_id=opponent_id,
+        )
+        with conn.cursor() as cur:
+            cur.execute(
+                f"SELECT DISTINCT {expr} {from_sql} WHERE {where_sql} AND {expr} IS NOT NULL",
+                params,
+            )
+            return [row[0] for row in cur.fetchall()]
+
+    count_where, count_params = _build_match_filter_where(
+        tour=tour,
+        table_alias="m",
+        tourney_alias="t",
+        season=season,
+        tourney_level=tourney_level,
+        surface=surface,
+        tourney_name=tourney_name,
+        round_name=round_name,
+        player_id=player_id,
+        opponent_id=opponent_id,
+    )
+    with conn.cursor() as cur:
+        cur.execute(f"SELECT COUNT(*)::INTEGER {from_sql} WHERE {count_where}", count_params)
+        count_row = cur.fetchone()
+    total_matches = int(count_row[0]) if count_row is not None else 0
+
+    seasons = tuple(
+        sorted((int(v) for v in _distinct_values("t.season", omit="season")), reverse=True)
+    )
+    tournaments = tuple(
+        sorted(str(v) for v in _distinct_values("t.tourney_name", omit="tourney_name"))
+    )
+    levels = _sort_by_preferred_order(
+        [str(v) for v in _distinct_values("t.tourney_level", omit="tourney_level")],
+        _LEVEL_FACET_ORDER,
+    )
+    surfaces = _sort_by_preferred_order(
+        [str(v) for v in _distinct_values("t.surface", omit="surface")],
+        _SURFACE_FACET_ORDER,
+    )
+    rounds = _sort_by_preferred_order(
+        [str(v) for v in _distinct_values("m.round", omit="round_name")],
+        _ROUND_FACET_ORDER,
+    )
+
+    return MatchFilterOptions(
+        total_matches=total_matches,
+        seasons=seasons,
+        tournaments=tournaments,
+        levels=levels,
+        surfaces=surfaces,
+        rounds=rounds,
+    )
+
+
 def fetch_match_catalog(
     conn: psycopg.Connection,
     *,
@@ -908,55 +1103,30 @@ def fetch_match_catalog(
     season: int | None = None,
     tourney_level: str | None = None,
     surface: str | None = None,
+    tourney_name: str | None = None,
     round_name: str | None = None,
     player_id: int | None = None,
     opponent_id: int | None = None,
     search_query: str | None = None,
-    limit: int = 300,
+    limit: int = 500,
 ) -> pd.DataFrame:
     """Fetch replayable matches from `v_match_details` joined to `match_elo` with filters."""
     if limit <= 0:
         raise ValueError(f"limit must be positive, got {limit!r}.")
-    if player_id is not None and opponent_id is not None and int(player_id) == int(opponent_id):
-        raise ValueError("player_id and opponent_id must be distinct when both are provided.")
 
-    normalized_tour = normalize_tour(tour)
-    clauses: list[str] = ["m.tour = %s"]
-    params: list[object] = [normalized_tour]
-
-    if season is not None:
-        clauses.append("m.season = %s")
-        params.append(int(season))
-    if tourney_level is not None and tourney_level.strip():
-        clauses.append("m.tourney_level = %s")
-        params.append(tourney_level.strip().upper())
-    if surface is not None and surface.strip():
-        clauses.append("m.surface = %s")
-        params.append(surface.strip())
-    if round_name is not None and round_name.strip():
-        clauses.append("m.round = %s")
-        params.append(round_name.strip().upper())
-
-    if player_id is not None and opponent_id is not None:
-        pid_a, pid_b = int(player_id), int(opponent_id)
-        clauses.append(
-            "((m.winner_id = %s AND m.loser_id = %s) OR (m.winner_id = %s AND m.loser_id = %s))"
-        )
-        params.extend([pid_a, pid_b, pid_b, pid_a])
-    elif player_id is not None or opponent_id is not None:
-        pid = int(player_id if player_id is not None else opponent_id)  # type: ignore[arg-type]
-        clauses.append("(m.winner_id = %s OR m.loser_id = %s)")
-        params.extend([pid, pid])
-
-    if search_query is not None and search_query.strip():
-        pattern = f"%{search_query.strip()}%"
-        clauses.append(
-            "(m.tourney_name ILIKE %s OR m.winner_name ILIKE %s "
-            "OR m.loser_name ILIKE %s OR m.match_uid ILIKE %s)"
-        )
-        params.extend([pattern, pattern, pattern, pattern])
-
-    where_sql = " AND ".join(clauses)
+    where_sql, params = _build_match_filter_where(
+        tour=tour,
+        table_alias="m",
+        tourney_alias="m",
+        season=season,
+        tourney_level=tourney_level,
+        surface=surface,
+        tourney_name=tourney_name,
+        round_name=round_name,
+        player_id=player_id,
+        opponent_id=opponent_id,
+        search_query=search_query,
+    )
     query = f"""
     SELECT
         m.match_uid,
