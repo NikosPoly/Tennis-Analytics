@@ -176,6 +176,43 @@ H2H_SUMMARY_COLUMNS: tuple[str, ...] = (
 )
 
 
+MATCH_CATALOG_COLUMNS: tuple[str, ...] = (
+    "match_uid",
+    "tour",
+    "tourney_id",
+    "season",
+    "tourney_date",
+    "tourney_name",
+    "surface",
+    "indoor",
+    "tourney_level",
+    "round",
+    "round_order",
+    "match_num",
+    "best_of",
+    "score",
+    "completion_status",
+    "minutes",
+    "winner_id",
+    "winner_name",
+    "winner_rank",
+    "loser_id",
+    "loser_name",
+    "loser_rank",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SplitBadgeInfo:
+    """Display metadata for an evaluation split (`burn_in`/`train`/`val`/`test`/`post_test`)."""
+
+    code: str
+    short_tag: str
+    label: str
+    severity: str
+    explanation: str
+
+
 @dataclass(frozen=True, slots=True)
 class TourOverview:
     """High-level summary of loaded data for a tour."""
@@ -294,6 +331,144 @@ def sort_surface_rows(
     return ordered
 
 
+def format_split_badge(
+    split_name: str,
+    *,
+    split_config: object | None = None,
+) -> SplitBadgeInfo:
+    """Return user-facing badge metadata for a model evaluation split."""
+    train_start = int(getattr(split_config, "train_start", 2002))
+    train_end = int(getattr(split_config, "train_end", 2021))
+    val_start = int(getattr(split_config, "val_start", 2022))
+    val_end = int(getattr(split_config, "val_end", 2023))
+    test_start = int(getattr(split_config, "test_start", 2024))
+    test_end = int(getattr(split_config, "test_end", 2026))
+
+    code = split_name.strip().lower()
+    if code == "test":
+        return SplitBadgeInfo(
+            code="test",
+            short_tag="[TEST]",
+            label=f"Unseen Held-Out Test ({test_start}–{test_end})",
+            severity="success",
+            explanation=(
+                "Strictly out-of-sample: this season was held out and never used "
+                "for model fitting, hyperparameter tuning, or model selection."
+            ),
+        )
+    if code == "post_test":
+        return SplitBadgeInfo(
+            code="post_test",
+            short_tag="[POST-TEST]",
+            label=f"Unseen Post-Test (> {test_end})",
+            severity="success",
+            explanation="Strictly out-of-sample future / post-test season.",
+        )
+    if code == "val":
+        return SplitBadgeInfo(
+            code="val",
+            short_tag="[VAL]",
+            label=f"Validation Split ({val_start}–{val_end})",
+            severity="info",
+            explanation=(
+                "Used for hyperparameter tuning and model selection (not directly "
+                "fitted on, though early stopping and candidate selection saw this split)."
+            ),
+        )
+    if code == "train":
+        return SplitBadgeInfo(
+            code="train",
+            short_tag="[TRAIN]",
+            label=f"In-Sample Train ({train_start}–{train_end})",
+            severity="warning",
+            explanation=(
+                "In-sample warning: the ML model was fitted on this season. "
+                "Probabilities reflect in-sample fit rather than unseen generalization."
+            ),
+        )
+    if code == "burn_in":
+        return SplitBadgeInfo(
+            code="burn_in",
+            short_tag="[WARM-UP]",
+            label=f"Pre-Train Warm-Up (< {train_start})",
+            severity="info",
+            explanation=(
+                "Excluded from model fitting; used only to warm up chronological Elo "
+                "and rolling feature windows."
+            ),
+        )
+    return SplitBadgeInfo(
+        code=code,
+        short_tag=f"[{code.upper()}]",
+        label=f"Outside Split Range ({code})",
+        severity="info",
+        explanation="Season falls outside the configured train/val/test split ranges.",
+    )
+
+
+def _season_split_tag(season: int, split_config: object | None = None) -> str:
+    train_start = int(getattr(split_config, "train_start", 2002))
+    train_end = int(getattr(split_config, "train_end", 2021))
+    val_start = int(getattr(split_config, "val_start", 2022))
+    val_end = int(getattr(split_config, "val_end", 2023))
+    test_start = int(getattr(split_config, "test_start", 2024))
+    test_end = int(getattr(split_config, "test_end", 2026))
+    if season < train_start:
+        code = "burn_in"
+    elif season <= train_end:
+        code = "train"
+    elif season < val_start:
+        code = "gap"
+    elif season <= val_end:
+        code = "val"
+    elif season < test_start:
+        code = "gap"
+    elif season <= test_end:
+        code = "test"
+    else:
+        code = "post_test"
+    return format_split_badge(code, split_config=split_config).short_tag
+
+
+def build_match_catalog_labels(
+    catalog: pd.DataFrame,
+    *,
+    split_config: object | None = None,
+) -> pd.Series:
+    """Build crisp, unique dropdown labels for rows returned by `fetch_match_catalog`."""
+    if catalog.empty:
+        return pd.Series(dtype="object")
+
+    raw_labels: list[str] = []
+    uids = catalog["match_uid"].astype(str).tolist()
+    for row in catalog.itertuples(index=False):
+        dt_str = str(_coerce_optional_date(row.tourney_date) or row.tourney_date)
+        event = str(row.tourney_name or row.tourney_id)
+        surf = str(row.surface) if pd.notna(row.surface) and row.surface else "Unknown"
+        rnd = str(row.round) if pd.notna(row.round) and row.round else "-"
+        winner = str(row.winner_name or f"Player #{row.winner_id}")
+        loser = str(row.loser_name or f"Player #{row.loser_id}")
+        score = (
+            str(row.score)
+            if pd.notna(row.score) and str(row.score).strip()
+            else str(row.completion_status)
+        )
+        tag = _season_split_tag(int(row.season), split_config=split_config)
+        raw_labels.append(
+            f"{dt_str} · {event} ({surf}, {rnd}) — {winner} def. {loser} ({score}) {tag}"
+        )
+
+    counts: dict[str, int] = {}
+    for lbl in raw_labels:
+        counts[lbl] = counts.get(lbl, 0) + 1
+
+    unique_labels = [
+        f"{lbl} [{uid}]" if counts[lbl] > 1 else lbl
+        for lbl, uid in zip(raw_labels, uids, strict=True)
+    ]
+    return pd.Series(unique_labels, index=catalog.index, dtype="object")
+
+
 def build_player_display_labels(directory: pd.DataFrame) -> pd.Series:
     """Build crisp dropdown labels, disambiguating duplicate names with IOC and player_id."""
     if directory.empty:
@@ -367,6 +542,13 @@ _FETCH_AVAILABLE_TOURS_SQL = """
 SELECT DISTINCT tour
 FROM matches
 ORDER BY tour ASC
+"""
+
+_FETCH_AVAILABLE_SEASONS_SQL = """
+SELECT DISTINCT season
+FROM tournaments
+WHERE tour = %s
+ORDER BY season DESC
 """
 
 _FETCH_TOUR_OVERVIEW_SQL = """
@@ -705,6 +887,116 @@ def fetch_available_tours(conn: psycopg.Connection) -> list[str]:
     with conn.cursor() as cur:
         cur.execute(_FETCH_AVAILABLE_TOURS_SQL)
         return [str(row[0]) for row in cur.fetchall()]
+
+
+def fetch_available_seasons(
+    conn: psycopg.Connection,
+    *,
+    tour: str = "atp",
+) -> list[int]:
+    """Return distinct seasons loaded for `tour`, ordered most-recent first."""
+    normalized_tour = normalize_tour(tour)
+    with conn.cursor() as cur:
+        cur.execute(_FETCH_AVAILABLE_SEASONS_SQL, (normalized_tour,))
+        return [int(row[0]) for row in cur.fetchall()]
+
+
+def fetch_match_catalog(
+    conn: psycopg.Connection,
+    *,
+    tour: str = "atp",
+    season: int | None = None,
+    tourney_level: str | None = None,
+    surface: str | None = None,
+    round_name: str | None = None,
+    player_id: int | None = None,
+    opponent_id: int | None = None,
+    search_query: str | None = None,
+    limit: int = 300,
+) -> pd.DataFrame:
+    """Fetch replayable matches from `v_match_details` joined to `match_elo` with filters."""
+    if limit <= 0:
+        raise ValueError(f"limit must be positive, got {limit!r}.")
+    if player_id is not None and opponent_id is not None and int(player_id) == int(opponent_id):
+        raise ValueError("player_id and opponent_id must be distinct when both are provided.")
+
+    normalized_tour = normalize_tour(tour)
+    clauses: list[str] = ["m.tour = %s"]
+    params: list[object] = [normalized_tour]
+
+    if season is not None:
+        clauses.append("m.season = %s")
+        params.append(int(season))
+    if tourney_level is not None and tourney_level.strip():
+        clauses.append("m.tourney_level = %s")
+        params.append(tourney_level.strip().upper())
+    if surface is not None and surface.strip():
+        clauses.append("m.surface = %s")
+        params.append(surface.strip())
+    if round_name is not None and round_name.strip():
+        clauses.append("m.round = %s")
+        params.append(round_name.strip().upper())
+
+    if player_id is not None and opponent_id is not None:
+        pid_a, pid_b = int(player_id), int(opponent_id)
+        clauses.append(
+            "((m.winner_id = %s AND m.loser_id = %s) OR (m.winner_id = %s AND m.loser_id = %s))"
+        )
+        params.extend([pid_a, pid_b, pid_b, pid_a])
+    elif player_id is not None or opponent_id is not None:
+        pid = int(player_id if player_id is not None else opponent_id)  # type: ignore[arg-type]
+        clauses.append("(m.winner_id = %s OR m.loser_id = %s)")
+        params.extend([pid, pid])
+
+    if search_query is not None and search_query.strip():
+        pattern = f"%{search_query.strip()}%"
+        clauses.append(
+            "(m.tourney_name ILIKE %s OR m.winner_name ILIKE %s "
+            "OR m.loser_name ILIKE %s OR m.match_uid ILIKE %s)"
+        )
+        params.extend([pattern, pattern, pattern, pattern])
+
+    where_sql = " AND ".join(clauses)
+    query = f"""
+    SELECT
+        m.match_uid,
+        m.tour,
+        m.tourney_id,
+        m.season,
+        m.tourney_date,
+        m.tourney_name,
+        m.surface,
+        m.indoor,
+        m.tourney_level,
+        m.round,
+        m.round_order,
+        m.match_num,
+        m.best_of,
+        m.score,
+        m.completion_status,
+        m.minutes,
+        m.winner_id,
+        m.winner_name,
+        m.winner_rank,
+        m.loser_id,
+        m.loser_name,
+        m.loser_rank
+    FROM v_match_details AS m
+    JOIN match_elo AS e
+        ON e.match_uid = m.match_uid
+    WHERE {where_sql}
+    ORDER BY
+        m.tourney_date DESC,
+        m.tourney_id DESC,
+        m.round_order DESC NULLS LAST,
+        m.match_num DESC
+    LIMIT %s
+    """
+    params.append(int(limit))
+    df = query_dataframe(conn, query, params)
+    if df.empty:
+        return pd.DataFrame(columns=list(MATCH_CATALOG_COLUMNS))
+    return df
 
 
 def fetch_tour_overview(
