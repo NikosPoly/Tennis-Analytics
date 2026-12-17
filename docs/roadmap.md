@@ -108,11 +108,16 @@ Small tactical Streamlit UI/visual tweaks are tracked as GitHub Issues; larger v
 
 ---
 
-### Milestone 8 — Historical "Time-Machine" Predictor & Match Replay
+### Milestone 8 — Historical "Time-Machine" Predictor & Match Replay ✅ *(Complete)*
 - **Branch:** `feat/historical-match-predictor`
-- **Goal:** Extend `tennis_analytics.prediction` and the Streamlit **Matchup Predictor** with two strictly leakage-free historical modes:
-  - **Hypothetical past matchups:** predict any pair of players on a chosen historical date using only Elo, rankings, age, rolling form/stats, and H2H known strictly *before* that date.
-  - **Real match replay & verification:** select an actual played match from PostgreSQL and compare pre-match ML vs. Blended Elo probabilities against the real winner and score, clearly badged by evaluation split (`train` / `val` / unseen `test`).
+- **Deliverables:**
+  - **Shared scoring refactor (`src/tennis_analytics/prediction/inference.py`):** extracted `score_match_snapshots()`, `load_player_profiles()`, `resolve_player_from_lookup()`, and `resolve_player_age()` so live, time-machine, and replay modes share one exact scoring and log-odds driver pipeline.
+  - **Leakage-free historical & replay engine (`src/tennis_analytics/prediction/historical.py`, `tests/test_historical_prediction.py`):**
+    - `predict_match_as_of()` — pair-scoped indexed replay strictly before `as_of_date` (`t.tourney_date < as_of_date`), reconstructing historical Elo, rankings, age, rolling form/stats, H2H, pre-debut cold starts, and historical inactivity with exact swap symmetry (`1e-12`).
+    - `replay_historical_match()` — replays any played match strictly before `(tourney_date, tourney_id, round_order, match_num)` (including earlier rounds in the same tournament) with bit-for-bit parity (`1e-12`) against `build_feature_dataset()`, returning ML vs. Blended Elo probabilities, actual outcome/score verification (log loss, Brier score, hit/miss), unrated flags, and dynamic evaluation split classification (`classify_evaluation_split`).
+    - `6` new unit & PostgreSQL integration tests proving future-perturbation invariance, pair-subset equivalence, exact `build_feature_dataset()` parity, swap symmetry, and live ATP sanity.
+  - **Upgraded CLI (`scripts/predict_match.py`):** defaults matchup predictions to `date.today()`, adds `--as-of YYYY-MM-DD` (retaining `--date` alias), and adds `--replay-match <match_uid>` (with optional `--perspective`).
+  - **Faceted match catalog & Streamlit UI (`src/tennis_analytics/analytics.py`, `app/data.py`, `app/views/matchup_predictor.py`, `app/views/match_replay.py`):** added `fetch_match_catalog()`, `fetch_match_filter_options()`, `format_split_badge()`, and `build_match_catalog_labels()`; upgraded **Matchup Predictor** into a unified **Match Date** Live/Time-Machine mode (defaulting to today) alongside a live cascading-filter **Real Match Replay** mode (`95` total tests green).
 
 ---
 
