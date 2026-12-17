@@ -3,7 +3,7 @@
 An end-to-end data project on professional tennis matches: load the data into
 PostgreSQL, analyse it and predict match winners.
 
-**Status:** v1 complete (Milestones 1–5) + v2 Milestones 6–7.5 complete: curated ATP `2000–2026` dataset (`66,887` players, `3,822` tournaments, `80,788` matches, `0` stat anomalies — reconciled `2000–2025` Jeff Sackmann + TennisMyLife & curated `2026` live TML through `2026-11-29` with `atp_id`, `country_history`, `indoor`, and `250`/`500` levels), PostgreSQL schema & idempotent bulk loader, SQL analytics views (`v_match_details`, `v_player_career_stats`, `v_head_to_head`), chronological overall & surface Elo ratings (`match_elo`), leakage-free ML match prediction (`39` features; Symmetric Logistic Regression & LightGBM + `predict_match` inference), interactive Streamlit explorer & matchup app (`app/streamlit_app.py`), automated tests (`87` tests), and exploratory/evaluation notebooks.
+**Status:** v1 complete (Milestones 1–5) + v2 Milestones 6–8 complete: curated ATP `2000–2026` dataset (`66,887` players, `3,822` tournaments, `80,788` matches, `0` stat anomalies — reconciled `2000–2025` Jeff Sackmann + TennisMyLife & curated `2026` live TML through `2026-11-29` with `atp_id`, `country_history`, `indoor`, and `250`/`500` levels), PostgreSQL schema & idempotent bulk loader, SQL analytics views (`v_match_details`, `v_player_career_stats`, `v_head_to_head`), chronological overall & surface Elo ratings (`match_elo`), leakage-free ML match prediction (`39` features; Symmetric Logistic Regression & LightGBM + live, historical time-machine, and real match replay inference), interactive Streamlit explorer & matchup app (`app/streamlit_app.py`), automated tests (`95` tests), and exploratory/evaluation notebooks.
 
 ## Requirements
 
@@ -79,12 +79,14 @@ jupyter lab notebooks/02_elo_ratings_evaluation.ipynb
 python scripts/train_model.py --dry-run   # benchmark without saving model artifact
 python scripts/train_model.py             # train, evaluate, and save models/atp_match_predictor.joblib
 python scripts/predict_match.py "Jannik Sinner" "Carlos Alcaraz" --surface Hard --level 500 --indoor I
+python scripts/predict_match.py "Rafael Nadal" "Roger Federer" --surface Clay --level G --best-of 5 --as-of 2008-05-25
+python scripts/predict_match.py --replay-match atp:2025-540:127
 jupyter lab notebooks/03_match_prediction_evaluation.ipynb
 ```
 
 ### 7. Launch the interactive Streamlit app
 
-`app/streamlit_app.py` opens an interactive browser app (`http://localhost:8501`) backed directly by PostgreSQL and the saved ML predictor, with **Player Explorer**, **Head-to-Head Explorer**, and **Matchup Predictor** tabs:
+`app/streamlit_app.py` opens an interactive browser app (`http://localhost:8501`) backed directly by PostgreSQL and the saved ML predictor, with **Player Explorer**, **Head-to-Head Explorer**, and **Matchup Predictor** (unified live / historical time-machine **Match Date** predictor + live-filtered **Real Match Replay**) tabs:
 
 ```bash
 streamlit run app/streamlit_app.py
@@ -92,7 +94,7 @@ streamlit run app/streamlit_app.py
 
 ### 8. Run tests
 
-Runs cleaning, reconciliation, loader, metrics, Elo, feature-leakage, modeling, inference, analytics, and chart unit tests plus PostgreSQL integration tests when the database is up:
+Runs cleaning, reconciliation, loader, metrics, Elo, feature-leakage, modeling, live/historical inference & replay, analytics, and chart unit tests plus PostgreSQL integration tests when the database is up:
 
 ```bash
 pytest -v
