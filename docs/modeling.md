@@ -13,6 +13,8 @@ python scripts/compute_elo.py              # idempotently populate match_elo (0 
 python scripts/train_model.py --dry-run    # benchmark models without saving artifact
 python scripts/train_model.py              # train, tune on val, score test, save artifact
 python scripts/predict_match.py "Jannik Sinner" "Carlos Alcaraz" --surface Hard --level 500 --indoor I
+python scripts/predict_match.py "Rafael Nadal" "Roger Federer" --surface Clay --level G --best-of 5 --as-of 2008-05-25
+python scripts/predict_match.py --replay-match atp:2025-540:127
 pytest -v                                  # unit + PostgreSQL integration tests
 ```
 
@@ -22,7 +24,8 @@ pytest -v                                  # unit + PostgreSQL integration tests
 - `src/tennis_analytics/prediction/state.py`: `FeatureConfig`, `PlayerPreMatchSnapshot`, `PlayerStateTracker`, and `replay_player_state_tracker()` — single source of truth for chronological rolling/H2H/fatigue state.
 - `src/tennis_analytics/prediction/features.py`: pairwise antisymmetric feature math (`compute_pair_features`), deterministic `blake2b`-hashed `p1`/`p2` dataset builder, and read-only SQL fetcher (`match_elo.*_before` only).
 - `src/tennis_analytics/prediction/modeling.py`: `SplitConfig`, `SymmetricLogisticModel`, `SymmetricLightGBMModel`, time-split benchmark runner, and joblib + `.metadata.json` artifact persistence.
-- `src/tennis_analytics/prediction/inference.py`: `load_inference_context()` (single-scan `CROSS JOIN LATERAL` latest Elo + `PlayerStateTracker` replay) and `predict_match()`.
+- `src/tennis_analytics/prediction/inference.py`: `load_inference_context()` (single-scan `CROSS JOIN LATERAL` latest Elo + `PlayerStateTracker` replay), `load_player_profiles()`, `score_match_snapshots()`, and `predict_match()`.
+- `src/tennis_analytics/prediction/historical.py`: `classify_evaluation_split()`, `predict_match_as_of()` (strict `< as_of_date` time-machine predictor), and `replay_historical_match()` (exact canonical pre-match replay & outcome verification).
 
 ---
 
@@ -133,4 +136,36 @@ Chronological state warms up from `2000–2001`; models are fit on `train` (`200
       indoor="I",
   )
   print(pred.p_player_a_win, pred.blended_elo_prob_a, pred.top_drivers[:5])
+  ```
+
+---
+
+## 6. Historical "Time-Machine" Prediction & Real Match Replay (`historical.py`)
+
+Both historical modes reuse the exact same `PlayerStateTracker`, `compute_pair_features()`, and `score_match_snapshots()` pipeline as training and live inference while querying only matches involving `(player_a, player_b)` via a disjoint two-branch indexed `UNION ALL` (zero duplicate H2H rows; bit-for-bit identical to full-tour replay because `PlayerStateTracker` has no cross-player dependencies and `match_elo` is precomputed in PostgreSQL):
+
+- **Hypothetical Past Matchups (`predict_match_as_of`):**
+  - Strictly filters `t.tourney_date < as_of_date` so same-week and future results never leak.
+  - Reconstructs historical overall/surface Elo (`*_elo_after`), match counts, rankings, age at `as_of_date`, rolling form/serve/return stats, H2H, and layoff/inactivity state; players with `0` prior matches fall back cleanly to initial `1500.0` Elo.
+  - In `scripts/predict_match.py` and the Streamlit app, matchup predictions default to `date.today()` (using all DB matches when today is past the latest DB week, or automatically rewinding when `--as-of` / Match Date is in the past).
+- **Real Match Replay & Verification (`replay_historical_match`):**
+  - Reads the target match's exact `match_elo.*_before` ratings (never `*_after`), pre-match rank/age, and tournament context, and replays all prior pair matches satisfying the strict canonical tuple inequality `(t.tourney_date, m.tourney_id, round_order, m.match_num) < target_key`.
+  - Captures earlier rounds inside the **same tournament** (exact `tourney_matches_played` and `tourney_minutes_played`) and guarantees bit-for-bit parity (`1e-12`) with `build_feature_dataset()`.
+  - Compares pre-match ML vs. Blended Elo against the actual winner and score using exact per-match log loss, Brier score, and winner hit/miss, flags unrated matches (`walkover`, `abandoned`, `default`), and classifies every match dynamically against `artifact.split_config` (`burn_in` / `train` / `val` / `test` / `post_test`).
+- **Python usage:**
+  ```python
+  from datetime import date
+  from tennis_analytics.prediction import predict_match_as_of, replay_historical_match
+
+  hist = predict_match_as_of(
+      "Rafael Nadal",
+      "Roger Federer",
+      date(2008, 5, 25),
+      surface="Clay",
+      tourney_level="G",
+      best_of=5,
+      indoor="O",
+  )
+  replay = replay_historical_match("atp:2025-540:127")
+  print(replay.evaluation_split, replay.ml_prob_actual_winner, replay.ml_log_loss)
   ```

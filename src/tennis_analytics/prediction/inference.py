@@ -33,6 +33,7 @@ from tennis_analytics.prediction.modeling import (
 from tennis_analytics.prediction.state import (
     DEFAULT_FEATURE_CONFIG,
     FeatureConfig,
+    PlayerPreMatchSnapshot,
     PlayerStateTracker,
     opt_float,
     opt_text,
@@ -123,6 +124,66 @@ class MatchPrediction:
     indoor: str | None = None
 
 
+def resolve_player_from_lookup(
+    identifier: int | str,
+    *,
+    tour: str,
+    players_by_id: dict[int, PlayerProfile],
+    name_to_ids: dict[str, list[int]],
+) -> PlayerProfile:
+    """Resolve a player by integer `player_id` or case-insensitive full name."""
+    if isinstance(identifier, bool):
+        raise ValueError(f"Invalid player identifier: {identifier!r}")
+    if isinstance(identifier, int):
+        profile = players_by_id.get(identifier)
+        if profile is None:
+            raise ValueError(
+                f"Unknown {tour.upper()} player_id={identifier}."
+            )
+        return profile
+
+    query = " ".join(str(identifier).strip().split())
+    if not query:
+        raise ValueError("Player identifier must be a non-empty name or integer player_id.")
+
+    if query.isdigit():
+        return resolve_player_from_lookup(
+            int(query),
+            tour=tour,
+            players_by_id=players_by_id,
+            name_to_ids=name_to_ids,
+        )
+
+    lower_query = query.lower()
+    exact_ids = name_to_ids.get(lower_query)
+    if exact_ids:
+        if len(exact_ids) == 1:
+            return players_by_id[exact_ids[0]]
+        # Disambiguate duplicate names by preferring players with tour matches if unique.
+        active_ids = [
+            pid for pid in exact_ids if players_by_id[pid].matches_played > 0
+        ]
+        if len(active_ids) == 1:
+            return players_by_id[active_ids[0]]
+        options = ", ".join(
+            f"{players_by_id[pid].full_name} (id={pid}, matches={players_by_id[pid].matches_played})"
+            for pid in exact_ids[:5]
+        )
+        raise ValueError(
+            f"Ambiguous player name {query!r}. Pass an integer player_id instead. Matches: {options}"
+        )
+
+    # Fallback: substring suggestions for helpful error messages.
+    suggestions = [
+        f"{players_by_id[pid].full_name} (id={pid})"
+        for name_key, pids in name_to_ids.items()
+        if lower_query in name_key
+        for pid in pids
+    ]
+    hint = f" Did you mean: {', '.join(suggestions[:5])}?" if suggestions else ""
+    raise ValueError(f"Player {query!r} not found in {tour.upper()} players.{hint}")
+
+
 @dataclass(slots=True)
 class InferenceContext:
     """Reusable in-memory player profiles and chronological state for fast predictions."""
@@ -136,51 +197,12 @@ class InferenceContext:
 
     def resolve_player(self, identifier: int | str) -> PlayerProfile:
         """Resolve a player by integer `player_id` or case-insensitive full name."""
-        if isinstance(identifier, bool):
-            raise ValueError(f"Invalid player identifier: {identifier!r}")
-        if isinstance(identifier, int):
-            profile = self.players_by_id.get(identifier)
-            if profile is None:
-                raise ValueError(
-                    f"Unknown {self.tour.upper()} player_id={identifier}."
-                )
-            return profile
-
-        query = " ".join(str(identifier).strip().split())
-        if not query:
-            raise ValueError("Player identifier must be a non-empty name or integer player_id.")
-
-        if query.isdigit():
-            return self.resolve_player(int(query))
-
-        lower_query = query.lower()
-        exact_ids = self.name_to_ids.get(lower_query)
-        if exact_ids:
-            if len(exact_ids) == 1:
-                return self.players_by_id[exact_ids[0]]
-            # Disambiguate duplicate names by preferring players with tour matches if unique.
-            active_ids = [
-                pid for pid in exact_ids if self.players_by_id[pid].matches_played > 0
-            ]
-            if len(active_ids) == 1:
-                return self.players_by_id[active_ids[0]]
-            options = ", ".join(
-                f"{self.players_by_id[pid].full_name} (id={pid}, matches={self.players_by_id[pid].matches_played})"
-                for pid in exact_ids[:5]
-            )
-            raise ValueError(
-                f"Ambiguous player name {query!r}. Pass an integer player_id instead. Matches: {options}"
-            )
-
-        # Fallback: substring suggestions for helpful error messages.
-        suggestions = [
-            f"{self.players_by_id[pid].full_name} (id={pid})"
-            for name_key, pids in self.name_to_ids.items()
-            if lower_query in name_key
-            for pid in pids
-        ]
-        hint = f" Did you mean: {', '.join(suggestions[:5])}?" if suggestions else ""
-        raise ValueError(f"Player {query!r} not found in {self.tour.upper()} players.{hint}")
+        return resolve_player_from_lookup(
+            identifier,
+            tour=self.tour,
+            players_by_id=self.players_by_id,
+            name_to_ids=self.name_to_ids,
+        )
 
 
 def normalize_surface(surface: str | None) -> str | None:
@@ -296,6 +318,50 @@ ORDER BY player_id, surface, tourney_date DESC, tourney_id DESC, round_order DES
 """
 
 
+def load_player_profiles(
+    conn: psycopg.Connection,
+    *,
+    tour: str = "atp",
+    overall_elo_map: dict[int, tuple[float, int]] | None = None,
+    surface_elo_map: dict[int, dict[str, float]] | None = None,
+    surface_matches_map: dict[int, dict[str, int]] | None = None,
+) -> tuple[dict[int, PlayerProfile], dict[str, list[int]]]:
+    """Load canonical player profiles and name lookup maps from PostgreSQL."""
+    normalized_tour = normalize_tour(tour)
+    with conn.cursor() as cur:
+        cur.execute(_FETCH_PLAYERS_SQL, (normalized_tour,))
+        player_rows = cur.fetchall()
+
+    overall_map = overall_elo_map or {}
+    surf_elo_map = surface_elo_map or {}
+    surf_matches_map = surface_matches_map or {}
+
+    players_by_id: dict[int, PlayerProfile] = {}
+    name_to_ids: dict[str, list[int]] = {}
+    for pid, full_name, hand, birth_date, height_cm, ioc in player_rows:
+        pid_int = int(pid)
+        display_name = str(full_name).strip() if full_name else f"Player {pid_int}"
+        overall_elo, n_played = overall_map.get(
+            pid_int, (DEFAULT_ELO_CONFIG.initial_rating, 0)
+        )
+        profile = PlayerProfile(
+            player_id=pid_int,
+            full_name=display_name,
+            hand=opt_text(hand),
+            birth_date=to_date(birth_date) if birth_date is not None else None,
+            height_cm=opt_float(height_cm),
+            ioc=opt_text(ioc),
+            overall_elo=overall_elo,
+            matches_played=n_played,
+            surface_elos=surf_elo_map.get(pid_int, {}),
+            surface_matches=surf_matches_map.get(pid_int, {}),
+        )
+        players_by_id[pid_int] = profile
+        name_to_ids.setdefault(display_name.lower(), []).append(pid_int)
+
+    return players_by_id, name_to_ids
+
+
 def load_inference_context(
     conn: psycopg.Connection,
     *,
@@ -306,9 +372,6 @@ def load_inference_context(
     normalized_tour = normalize_tour(tour)
 
     with conn.cursor() as cur:
-        cur.execute(_FETCH_PLAYERS_SQL, (normalized_tour,))
-        player_rows = cur.fetchall()
-
         cur.execute(_FETCH_LATEST_OVERALL_ELO_SQL, (normalized_tour,))
         overall_elo_map: dict[int, tuple[float, int]] = {
             int(pid): (float(elo), int(n_matches))
@@ -324,31 +387,16 @@ def load_inference_context(
             surface_elo_map.setdefault(pid_int, {})[surf_str] = float(s_elo)
             surface_matches_map.setdefault(pid_int, {})[surf_str] = int(s_n)
 
+    players_by_id, name_to_ids = load_player_profiles(
+        conn,
+        tour=normalized_tour,
+        overall_elo_map=overall_elo_map,
+        surface_elo_map=surface_elo_map,
+        surface_matches_map=surface_matches_map,
+    )
+
     raw_matches = fetch_matches_for_features(conn, tour=normalized_tour)
     tracker = replay_player_state_tracker(raw_matches, config=feature_config)
-
-    players_by_id: dict[int, PlayerProfile] = {}
-    name_to_ids: dict[str, list[int]] = {}
-    for pid, full_name, hand, birth_date, height_cm, ioc in player_rows:
-        pid_int = int(pid)
-        display_name = str(full_name).strip() if full_name else f"Player {pid_int}"
-        overall_elo, n_played = overall_elo_map.get(
-            pid_int, (DEFAULT_ELO_CONFIG.initial_rating, 0)
-        )
-        profile = PlayerProfile(
-            player_id=pid_int,
-            full_name=display_name,
-            hand=opt_text(hand),
-            birth_date=to_date(birth_date) if birth_date is not None else None,
-            height_cm=opt_float(height_cm),
-            ioc=opt_text(ioc),
-            overall_elo=overall_elo,
-            matches_played=n_played,
-            surface_elos=surface_elo_map.get(pid_int, {}),
-            surface_matches=surface_matches_map.get(pid_int, {}),
-        )
-        players_by_id[pid_int] = profile
-        name_to_ids.setdefault(display_name.lower(), []).append(pid_int)
 
     latest_day = tracker.latest_date(normalized_tour) or date.today()
     return InferenceContext(
@@ -361,7 +409,7 @@ def load_inference_context(
     )
 
 
-def _resolve_player_age(
+def resolve_player_age(
     profile: PlayerProfile,
     latest_meta: dict[str, object],
     match_date: date,
@@ -377,6 +425,115 @@ def _resolve_player_age(
         delta_years = max(0, (match_date - last_date).days) / 365.25
         return float(last_age) + delta_years
     return float(last_age)
+
+
+def score_match_snapshots(
+    *,
+    tour: str,
+    player_a_id: int,
+    player_a_name: str,
+    snap_a: PlayerPreMatchSnapshot,
+    player_b_id: int,
+    player_b_name: str,
+    snap_b: PlayerPreMatchSnapshot,
+    surface: str | None,
+    indoor: str | None,
+    tourney_level: str | None,
+    best_of: int,
+    draw_size: int | None,
+    match_date: date,
+    h2h_a_wins: int,
+    h2h_b_wins: int,
+    h2h_surface_a_wins: int | None,
+    h2h_surface_b_wins: int | None,
+    artifact: TrainedModelArtifact,
+    top_k_drivers: int = 8,
+) -> MatchPrediction:
+    """Score two pre-match player snapshots into a symmetric `MatchPrediction`."""
+    cfg = artifact.feature_config
+    features = compute_pair_features(
+        snap_a,
+        snap_b,
+        surface=surface,
+        indoor=indoor,
+        tourney_level=tourney_level,
+        best_of=best_of,
+        draw_size=draw_size,
+        h2h_p1_wins=h2h_a_wins,
+        h2h_p2_wins=h2h_b_wins,
+        h2h_surface_p1_wins=h2h_surface_a_wins,
+        h2h_surface_p2_wins=h2h_surface_b_wins,
+        config=cfg,
+    )
+    feature_row = pd.DataFrame([features])
+
+    p_a = float(artifact.estimator.predict_proba_p1(feature_row)[0])
+    p_b = 1.0 - p_a
+
+    # Compute Elo baselines for transparent comparison.
+    overall_prob_a = expected_win_probability(
+        snap_a.overall_elo, snap_b.overall_elo, scale=cfg.elo_scale
+    )
+    if snap_a.surface_elo is not None and snap_b.surface_elo is not None:
+        surface_prob_a = expected_win_probability(
+            snap_a.surface_elo, snap_b.surface_elo, scale=cfg.elo_scale
+        )
+    else:
+        surface_prob_a = overall_prob_a
+
+    blended_a = blended_elo(
+        snap_a.overall_elo, snap_a.surface_elo, surface_weight=cfg.surface_weight
+    )
+    blended_b = blended_elo(
+        snap_b.overall_elo, snap_b.surface_elo, surface_weight=cfg.surface_weight
+    )
+    blended_prob_a = expected_win_probability(blended_a, blended_b, scale=cfg.elo_scale)
+
+    # Extract top log-odds drivers (ordered by absolute magnitude).
+    contrib_df = artifact.estimator.feature_contributions(feature_row)
+    contrib_series = contrib_df.iloc[0]
+    ranked_drivers = sorted(
+        (
+            FeatureDriver(
+                feature=str(feat),
+                value=float(features[str(feat)]),
+                contribution=float(val),
+            )
+            for feat, val in contrib_series.items()
+            if not math.isnan(float(val)) and abs(float(val)) > 1e-9
+        ),
+        key=lambda d: abs(d.contribution),
+        reverse=True,
+    )
+
+    return MatchPrediction(
+        tour=tour,
+        model_name=artifact.model_name,
+        player_a_id=player_a_id,
+        player_a_name=player_a_name,
+        player_b_id=player_b_id,
+        player_b_name=player_b_name,
+        surface=surface,
+        indoor=indoor,
+        tourney_level=tourney_level,
+        best_of=best_of,
+        match_date=match_date,
+        p_player_a_win=p_a,
+        p_player_b_win=p_b,
+        overall_elo_prob_a=overall_prob_a,
+        surface_elo_prob_a=surface_prob_a,
+        blended_elo_prob_a=blended_prob_a,
+        player_a_overall_elo=snap_a.overall_elo,
+        player_b_overall_elo=snap_b.overall_elo,
+        player_a_surface_elo=snap_a.surface_elo,
+        player_b_surface_elo=snap_b.surface_elo,
+        h2h_a_wins=h2h_a_wins,
+        h2h_b_wins=h2h_b_wins,
+        h2h_surface_a_wins=h2h_surface_a_wins,
+        h2h_surface_b_wins=h2h_surface_b_wins,
+        features=features,
+        top_drivers=tuple(ranked_drivers[: max(0, top_k_drivers)]),
+    )
 
 
 def predict_match(
@@ -466,7 +623,7 @@ def predict_match(
             surface_matches_before=surf_matches,
             rank=opt_float(meta.get("last_rank")),
             rank_points=opt_float(meta.get("last_rank_points")),
-            age=_resolve_player_age(prof, meta, effective_date),
+            age=resolve_player_age(prof, meta, effective_date),
             height_cm=prof.height_cm,
             hand=prof.hand,
         )
@@ -487,86 +644,24 @@ def predict_match(
         h2h_s_a = None
         h2h_s_b = None
 
-    features = compute_pair_features(
-        snap_a,
-        snap_b,
+    return score_match_snapshots(
+        tour=normalized_tour,
+        player_a_id=prof_a.player_id,
+        player_a_name=prof_a.full_name,
+        snap_a=snap_a,
+        player_b_id=prof_b.player_id,
+        player_b_name=prof_b.full_name,
+        snap_b=snap_b,
         surface=canonical_surface,
         indoor=canonical_indoor,
         tourney_level=canonical_level,
         best_of=best_of,
         draw_size=effective_draw_size,
-        h2h_p1_wins=h2h_a,
-        h2h_p2_wins=h2h_b,
-        h2h_surface_p1_wins=h2h_s_a,
-        h2h_surface_p2_wins=h2h_s_b,
-        config=cfg,
-    )
-    feature_row = pd.DataFrame([features])
-
-    p_a = float(loaded_artifact.estimator.predict_proba_p1(feature_row)[0])
-    p_b = 1.0 - p_a
-
-    # Compute Elo baselines for transparent comparison.
-    overall_prob_a = expected_win_probability(
-        snap_a.overall_elo, snap_b.overall_elo, scale=cfg.elo_scale
-    )
-    if snap_a.surface_elo is not None and snap_b.surface_elo is not None:
-        surface_prob_a = expected_win_probability(
-            snap_a.surface_elo, snap_b.surface_elo, scale=cfg.elo_scale
-        )
-    else:
-        surface_prob_a = overall_prob_a
-
-    blended_a = blended_elo(
-        snap_a.overall_elo, snap_a.surface_elo, surface_weight=cfg.surface_weight
-    )
-    blended_b = blended_elo(
-        snap_b.overall_elo, snap_b.surface_elo, surface_weight=cfg.surface_weight
-    )
-    blended_prob_a = expected_win_probability(blended_a, blended_b, scale=cfg.elo_scale)
-
-    # Extract top log-odds drivers (ordered by absolute magnitude).
-    contrib_df = loaded_artifact.estimator.feature_contributions(feature_row)
-    contrib_series = contrib_df.iloc[0]
-    ranked_drivers = sorted(
-        (
-            FeatureDriver(
-                feature=str(feat),
-                value=float(features[str(feat)]),
-                contribution=float(val),
-            )
-            for feat, val in contrib_series.items()
-            if not math.isnan(float(val)) and abs(float(val)) > 1e-9
-        ),
-        key=lambda d: abs(d.contribution),
-        reverse=True,
-    )
-
-    return MatchPrediction(
-        tour=normalized_tour,
-        model_name=loaded_artifact.model_name,
-        player_a_id=prof_a.player_id,
-        player_a_name=prof_a.full_name,
-        player_b_id=prof_b.player_id,
-        player_b_name=prof_b.full_name,
-        surface=canonical_surface,
-        indoor=canonical_indoor,
-        tourney_level=canonical_level,
-        best_of=best_of,
         match_date=effective_date,
-        p_player_a_win=p_a,
-        p_player_b_win=p_b,
-        overall_elo_prob_a=overall_prob_a,
-        surface_elo_prob_a=surface_prob_a,
-        blended_elo_prob_a=blended_prob_a,
-        player_a_overall_elo=snap_a.overall_elo,
-        player_b_overall_elo=snap_b.overall_elo,
-        player_a_surface_elo=snap_a.surface_elo,
-        player_b_surface_elo=snap_b.surface_elo,
         h2h_a_wins=h2h_a,
         h2h_b_wins=h2h_b,
         h2h_surface_a_wins=h2h_s_a,
         h2h_surface_b_wins=h2h_s_b,
-        features=features,
-        top_drivers=tuple(ranked_drivers[: max(0, top_k_drivers)]),
+        artifact=loaded_artifact,
+        top_k_drivers=top_k_drivers,
     )

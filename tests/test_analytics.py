@@ -11,13 +11,18 @@ import pytest
 from tennis_analytics.analytics import (
     FEATURE_LABELS,
     H2H_SUMMARY_COLUMNS,
+    MATCH_CATALOG_COLUMNS,
     SERVE_RETURN_METRICS,
     allowed_surfaces_for_level,
+    build_match_catalog_labels,
     build_player_display_labels,
     default_best_of_for_level,
+    fetch_available_seasons,
     fetch_available_tours,
     fetch_head_to_head_matches,
     fetch_head_to_head_summary,
+    fetch_match_catalog,
+    fetch_match_filter_options,
     fetch_player_career_stats,
     fetch_player_directory,
     fetch_player_elo_history,
@@ -26,6 +31,7 @@ from tennis_analytics.analytics import (
     format_hand,
     format_indoor,
     format_month_year,
+    format_split_badge,
     format_tourney_level,
     is_player_inactive,
     orient_head_to_head_summary,
@@ -183,6 +189,66 @@ def test_orient_head_to_head_summary_swaps_when_reversed() -> None:
         orient_head_to_head_summary(canonical, 100, 100)
 
 
+def test_split_badge_and_match_catalog_labels() -> None:
+    test_badge = format_split_badge("test")
+    assert test_badge.short_tag == "[TEST]"
+    assert test_badge.severity == "success"
+    assert "2024–2026" in test_badge.label
+
+    train_badge = format_split_badge("train")
+    assert train_badge.short_tag == "[TRAIN]"
+    assert train_badge.severity == "warning"
+
+    val_badge = format_split_badge("val")
+    assert val_badge.short_tag == "[VAL]"
+    assert val_badge.severity == "info"
+
+    burn_badge = format_split_badge("burn_in")
+    assert burn_badge.short_tag == "[WARM-UP]"
+
+    catalog = pd.DataFrame(
+        [
+            {
+                "match_uid": "atp:2025-540:127",
+                "tourney_id": "2025-540",
+                "season": 2025,
+                "tourney_date": date(2025, 6, 30),
+                "tourney_name": "Wimbledon",
+                "surface": "Grass",
+                "round": "F",
+                "winner_id": 206173,
+                "winner_name": "Jannik Sinner",
+                "loser_id": 207989,
+                "loser_name": "Carlos Alcaraz",
+                "score": "4-6 6-4 6-4 6-4",
+                "completion_status": "completed",
+            },
+            {
+                "match_uid": "atp:2008-540:127",
+                "tourney_id": "2008-540",
+                "season": 2008,
+                "tourney_date": date(2008, 6, 23),
+                "tourney_name": "Wimbledon",
+                "surface": "Grass",
+                "round": "F",
+                "winner_id": 104745,
+                "winner_name": "Rafael Nadal",
+                "loser_id": 103819,
+                "loser_name": "Roger Federer",
+                "score": None,
+                "completion_status": "walkover",
+            },
+        ]
+    )
+    labels = build_match_catalog_labels(catalog)
+    assert len(labels) == 2
+    assert "[TEST]" in labels.iloc[0]
+    assert "Jannik Sinner def. Carlos Alcaraz" in labels.iloc[0]
+    assert "[TRAIN]" in labels.iloc[1]
+    assert "(walkover)" in labels.iloc[1]
+    assert build_match_catalog_labels(pd.DataFrame()).empty
+
+
 # =============================================================================
 # PostgreSQL integration tests (skipped automatically if DB is unavailable)
 # =============================================================================
@@ -281,3 +347,79 @@ def test_fetch_head_to_head_orientation_and_matches(
         fetch_head_to_head_summary(pg_analytics_conn, nadal_id, nadal_id, tour="atp")
     with pytest.raises(ValueError, match="two distinct"):
         fetch_head_to_head_matches(pg_analytics_conn, nadal_id, nadal_id, tour="atp")
+
+
+def test_fetch_available_seasons_and_match_catalog(
+    pg_analytics_conn: psycopg.Connection,
+    atp_directory: pd.DataFrame,
+) -> None:
+    seasons = fetch_available_seasons(pg_analytics_conn, tour="atp")
+    assert seasons
+    assert seasons == sorted(seasons, reverse=True)
+    assert 2025 in seasons
+
+    slams = fetch_match_catalog(
+        pg_analytics_conn,
+        tour="atp",
+        season=2025,
+        tourney_level="G",
+        round_name="F",
+        limit=20,
+    )
+    assert list(slams.columns) == list(MATCH_CATALOG_COLUMNS)
+    assert len(slams) == 4
+    assert (slams["season"] == 2025).all()
+    assert (slams["tourney_level"] == "G").all()
+    assert (slams["round"] == "F").all()
+
+    labels = build_match_catalog_labels(slams)
+    assert labels.is_unique
+
+    # Cascading filter options & exact counts (e.g. Wimbledon 2015 QF -> 4 matches, Grass only).
+    wim_2015_qf = fetch_match_filter_options(
+        pg_analytics_conn,
+        tour="atp",
+        season=2015,
+        tourney_name="Wimbledon",
+        round_name="QF",
+    )
+    assert wim_2015_qf.total_matches == 4
+    assert wim_2015_qf.surfaces == ("Grass",)
+    assert wim_2015_qf.levels == ("G",)
+    assert "F" in wim_2015_qf.rounds and "QF" in wim_2015_qf.rounds
+    assert "Roland Garros" in wim_2015_qf.tournaments
+
+    rg_2015 = fetch_match_catalog(
+        pg_analytics_conn,
+        tour="atp",
+        season=2015,
+        tourney_name="Roland Garros",
+        limit=200,
+    )
+    assert len(rg_2015) == 127
+    assert (rg_2015["tourney_name"] == "Roland Garros").all()
+
+    nadal_rows = atp_directory[atp_directory["player_name"] == "Rafael Nadal"]
+    federer_rows = atp_directory[atp_directory["player_name"] == "Roger Federer"]
+    if not nadal_rows.empty and not federer_rows.empty:
+        nadal_id = int(nadal_rows.iloc[0]["player_id"])
+        federer_id = int(federer_rows.iloc[0]["player_id"])
+        rivalry = fetch_match_catalog(
+            pg_analytics_conn,
+            tour="atp",
+            player_id=nadal_id,
+            opponent_id=federer_id,
+            surface="Grass",
+            limit=50,
+        )
+        assert not rivalry.empty
+        assert (rivalry["surface"] == "Grass").all()
+        assert set(rivalry["winner_id"]).union(set(rivalry["loser_id"])) == {
+            nadal_id,
+            federer_id,
+        }
+
+    with pytest.raises(ValueError, match="positive"):
+        fetch_match_catalog(pg_analytics_conn, limit=0)
+    with pytest.raises(ValueError, match="distinct"):
+        fetch_match_catalog(pg_analytics_conn, player_id=100, opponent_id=100)
