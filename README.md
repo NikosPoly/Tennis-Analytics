@@ -3,7 +3,7 @@
 An end-to-end data project on professional tennis matches: load the data into
 PostgreSQL, analyse it and predict match winners.
 
-**Status:** v1 complete (Milestones 1–5) + v2 Milestones 6–8 complete: curated ATP `2000–2026` dataset (`66,887` players, `3,822` tournaments, `80,788` matches, `0` stat anomalies — reconciled `2000–2025` Jeff Sackmann + TennisMyLife & curated `2026` live TML through `2026-11-29` with `atp_id`, `country_history`, `indoor`, and `250`/`500` levels), PostgreSQL schema & idempotent bulk loader, SQL analytics views (`v_match_details`, `v_player_career_stats`, `v_head_to_head`), chronological overall & surface Elo ratings (`match_elo`), leakage-free ML match prediction (`39` features; Symmetric Logistic Regression & LightGBM + live, historical time-machine, and real match replay inference), interactive Streamlit explorer & matchup app (`app/streamlit_app.py`), automated tests (`95` tests), and exploratory/evaluation notebooks.
+**Status:** v1 complete (Milestones 1–5) + v2 complete (Milestones 6–9; Milestone 9 layoff/staleness ablation evaluated & kept lean 39-feature model): curated ATP `2000–2026` dataset (`66,887` players, `3,822` tournaments, `80,788` matches, `0` stat anomalies — reconciled `2000–2025` Jeff Sackmann + TennisMyLife & curated `2026` live TML through `2026-11-29` with `atp_id`, `country_history`, `indoor`, and `250`/`500` levels), PostgreSQL schema & idempotent bulk loader, SQL analytics views (`v_match_details`, `v_player_career_stats`, `v_head_to_head`), chronological overall & surface Elo ratings (`match_elo`), leakage-free ML match prediction (`39` features; Symmetric Logistic Regression & LightGBM + live, historical time-machine, and real match replay inference), interactive Streamlit explorer & matchup app (`app/streamlit_app.py`), automated tests (`95` tests), and exploratory/evaluation/ablation notebooks.
 
 ## Requirements
 
@@ -82,6 +82,7 @@ python scripts/predict_match.py "Jannik Sinner" "Carlos Alcaraz" --surface Hard 
 python scripts/predict_match.py "Rafael Nadal" "Roger Federer" --surface Clay --level G --best-of 5 --as-of 2008-05-25
 python scripts/predict_match.py --replay-match atp:2025-540:127
 jupyter lab notebooks/03_match_prediction_evaluation.ipynb
+jupyter lab notebooks/04_layoff_and_staleness_ablation.ipynb
 ```
 
 ### 7. Launch the interactive Streamlit app

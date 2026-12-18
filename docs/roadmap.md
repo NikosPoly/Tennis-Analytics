@@ -72,7 +72,7 @@ A milestone plan for **Tennis Analytics**: building from raw ATP match data in P
 
 ---
 
-## v2 Milestones *(In Progress)*
+## v2 Milestones ✅
 
 Small tactical Streamlit UI/visual tweaks are tracked as GitHub Issues; larger v2 engineering, data, and modeling work is organized into the milestones below:
 
@@ -121,9 +121,12 @@ Small tactical Streamlit UI/visual tweaks are tracked as GitHub Issues; larger v
 
 ---
 
-### Milestone 9 — Absence, Retirement & Comeback-Rust Features
+### Milestone 9 — Absence, Retirement & Comeback-Rust Features ✅ *(Evaluated & Closed — Kept Lean 39-Feature Model)*
 - **Branch:** `feat/injury-layoff-features`
-- **Goal:** Engineer strictly pre-match proxies for injury/illness absences directly from match history (e.g., prior-match retirement/walkover indicators, layoff following a retirement, finer layoff tiers such as `60d / 90d / 120d / 180d`, ranking-staleness / Elo × layoff interactions that properly discount stale ratings during multi-month absences, and comeback-rust match count after long absences), keeping only changes that improve validation log loss and Brier score.
+- **Deliverables & Decision:**
+  - `notebooks/04_layoff_and_staleness_ablation.ipynb` — reproducible empirical audit (`2002–2023`, `129,756` player appearances) and validation-only ablation (`2022–2023`, `5,873` matches) testing `18` pre-match candidates across injury-exit proxies (`retired`/`walkover`/`PR`), layoff tiers, comeback rust, `90d`/`180d` activity volume, and Elo staleness.
+  - Confirmed empirically that un-decayed Elo overrates high-Elo players returning from `>90d` absences (up to `-19.1%` at `>=2000` Elo) while noisy medical-reason proxies hurt validation relative to a purely factual `6`-feature staleness/rust/activity subset (`F5`, `-0.0012` LightGBM / `-0.0014` LR val log loss).
+  - End-to-end evaluation on the unseen held-out `2024–2026` test split (`8,784` matches) showed no aggregate gain (`lightgbm`: `0.6061 → 0.6064` LL, `0.2102 → 0.2103` Brier; `logistic_regression`: `0.6073 → 0.6084` LL), so we intentionally kept the leaner `39`-feature production model unchanged and documented the findings in `docs/modeling.md` and `docs/design_decisions.md`.
 
 ---
 
