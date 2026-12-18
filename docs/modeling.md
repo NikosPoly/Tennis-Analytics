@@ -169,3 +169,13 @@ Both historical modes reuse the exact same `PlayerStateTracker`, `compute_pair_f
   replay = replay_historical_match("atp:2025-540:127")
   print(replay.evaluation_split, replay.ml_prob_actual_winner, replay.ml_log_loss)
   ```
+
+---
+
+## 7. Milestone 9 Feature-Engineering Experiment (Evaluated & Closed)
+
+`notebooks/04_layoff_and_staleness_ablation.ipynb` documents a full empirical audit (`2002–2023`, `129,756` player appearances) and validation-only ablation (`train: 2002–2021` → `val: 2022–2023`) testing `18` strictly pre-match candidate features across four families: prior retirement/walkover/`PR` injury proxies, finer layoff tiers (`60d/90d/120d` + `>45d` excess), comeback-rust decay & `90d/180d` activity counts, and Elo-staleness interactions.
+
+- **Empirical finding:** Un-decayed Blended Elo systematically overrates high-Elo players returning from `>90d` absences (`-6.8%` at `1600–1800`, `-10.9%` at `1800–2000`, `-19.1%` at `>=2000`), while `<1600` players show no bias (`+0.4%`).
+- **Validation pruning:** Noisy medical-reason proxies (retirement losses, walkover withdrawals, `PR` entry) hurt validation relative to a purely factual `6`-feature staleness/rust/activity subset (`F5`: `excess_layoff_45d_diff`, `comeback_rust_diff`, `log_matches_90d_diff`, `log_matches_180d_diff`, `stale_elo_pos_layoff_diff`, `stale_elo_low_act_diff`), which improved `2022–2023` validation on both full-tuned LightGBM (`0.5987 → 0.5975`, Brier `0.2070 → 0.2065`) and Logistic Regression (`0.6019 → 0.6005`, Brier `0.2083 → 0.2078`).
+- **Held-out test check & decision:** When prototyped end-to-end and evaluated once on unseen `2024–2026` test (`8,784` matches), `F5` did not generalize in aggregate (`lightgbm`: `0.6061 → 0.6064` log loss, `0.2102 → 0.2103` Brier; `logistic_regression`: `0.6073 → 0.6084` log loss). Because the existing `39`-feature model already captures layoff duration (`log_days_since_prev_tourney_diff`, `long_layoff_diff`) alongside naturally decaying 52-week ranking points (`log_rank_points_diff`), we intentionally **did not ship** the `6` extra features and kept the leaner `39`-feature production model unchanged.
