@@ -72,7 +72,7 @@ A milestone plan for **Tennis Analytics**: building from raw ATP match data in P
 
 ---
 
-## v2 Milestones ✅
+## v2 Milestones (`v2.0.0`) ✅
 
 Small tactical Streamlit UI/visual tweaks are tracked as GitHub Issues; larger v2 engineering, data, and modeling work is organized into the milestones below:
 
