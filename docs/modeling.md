@@ -34,7 +34,7 @@ pytest -v                                  # unit + PostgreSQL integration tests
 Matches are processed per `tour` in canonical chronological order `(tourney_date, tourney_id, round_order, match_num)`:
 
 - **Formulas (`EloConfig`):** Initial rating `1500.0` overall and per surface; expected win probability $E_A = 1 / (1 + 10^{(R_B - R_A)/400})$; dynamic experience-decayed $K(n) = 250 / (n + 5)^{0.4}$ with a `1.1x` Grand Slam (`tourney_level = 'G'`) multiplier; update $R_W' = R_W + K(n_W)(1 - E_W)$, $R_L' = R_L - K(n_L)(1 - E_W)$.
-- **Completion-status policy:** `completed` and `retired` update ratings (`elo_updated = TRUE`; `80,326` ATP matches across curated `2000–2026`). `walkover`, `abandoned`, and `default` keep `elo_updated = FALSE` and `*_after = *_before` (`462` matches) while preserving 1:1 row parity in `match_elo`.
+- **Completion-status policy:** `completed` and `retired` update ratings (`elo_updated = TRUE`; `80,341` ATP matches across curated `2000–2026`). `walkover`, `abandoned`, and `default` keep `elo_updated = FALSE` and `*_after = *_before` (`462` matches) while preserving 1:1 row parity in `match_elo`.
 - **Isolated surface pools & `NULL` surfaces:** Each non-null surface maintains an independent rating pool; the `53` Davis Cup matches with `surface IS NULL` update overall Elo and store `NULL` in all 6 surface Elo/count columns. `blended_elo(overall, surface, surface_weight=0.5)` combines overall and surface Elo (falling back to overall when surface is `NULL`).
 - **Inactivity decay policy:** `match_elo` persists the un-tuned canonical baseline (`inactivity_decay_factor = 0.0`). Validation sensitivity tests (`2022–2023`, `notebooks/02_elo_ratings_evaluation.ipynb`) showed that mean reversion beyond `180` days off tour reduces blended log loss (`0.6276 → 0.6238`), motivating explicit layoff features in the ML pipeline rather than baking tuned decay into DB storage.
 
@@ -83,7 +83,7 @@ Matches are processed per `tour` in canonical chronological order `(tourney_date
 
 ## 4. Time-Split Benchmark Results (`seed = 42`, Curated `2000–2026`)
 
-Chronological state warms up from `2000–2001`; models are fit on `train` (`2002–2021`, `59,005` rated matches), tuned and selected strictly on `val` (`2022–2023`, `5,873` matches), and scored once on the full 3-year held-out `test` (`2024–2026`, `8,784` matches):
+Chronological state warms up from `2000–2001`; models are fit on `train` (`2002–2021`, `59,005` rated matches), tuned and selected strictly on `val` (`2022–2023`, `5,873` matches), and scored once on the full 3-year held-out `test` (`2024–2026`, `8,799` matches):
 
 | Split | Seasons | Model | Matches | Log Loss | Brier Score | ECE | Accuracy |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -99,22 +99,22 @@ Chronological state warms up from `2000–2001`; models are fit on `train` (`200
 | `val` | `2022–2023` | `blended_elo_50` | 5,873 | 0.6273 | 0.2183 | 0.0468 | 0.6490 |
 | `val` | `2022–2023` | `logistic_regression` | 5,873 | 0.6019 | 0.2083 | 0.0248 | 0.6610 |
 | `val` | `2022–2023` | **`lightgbm` *(selected)*** | **5,873** | **0.5987** | **0.2070** | **0.0202** | **0.6712** |
-| `test` *(held out)* | `2024–2026` | `higher_rank` | 8,669 | — | — | — | 0.6416 |
-| `test` *(held out)* | `2024–2026` | `overall_elo` | 8,784 | 0.6372 | 0.2222 | 0.0521 | 0.6441 |
-| `test` *(held out)* | `2024–2026` | `surface_elo` | 8,784 | 0.6482 | 0.2268 | 0.0614 | 0.6372 |
-| `test` *(held out)* | `2024–2026` | `blended_elo_50` | 8,784 | 0.6331 | 0.2209 | 0.0522 | 0.6395 |
-| `test` *(held out)* | `2024–2026` | `logistic_regression` | 8,784 | 0.6073 | 0.2106 | **0.0258** | 0.6596 |
-| `test` *(held out)* | `2024–2026` | **`lightgbm` *(selected)*** | **8,784** | **0.6061** | **0.2102** | 0.0268 | **0.6598** |
+| `test` *(held out)* | `2024–2026` | `higher_rank` | 8,684 | — | — | — | 0.6416 |
+| `test` *(held out)* | `2024–2026` | `overall_elo` | 8,799 | 0.6372 | 0.2222 | 0.0519 | 0.6443 |
+| `test` *(held out)* | `2024–2026` | `surface_elo` | 8,799 | 0.6482 | 0.2268 | 0.0612 | 0.6372 |
+| `test` *(held out)* | `2024–2026` | `blended_elo_50` | 8,799 | 0.6331 | 0.2209 | 0.0519 | 0.6396 |
+| `test` *(held out)* | `2024–2026` | `logistic_regression` | 8,799 | 0.6073 | 0.2106 | **0.0256** | 0.6597 |
+| `test` *(held out)* | `2024–2026` | **`lightgbm` *(selected)*** | **8,799** | **0.6061** | **0.2102** | 0.0266 | **0.6599** |
 
 ### Held-Out Test (`2024–2026`) by Surface & Format
 
 | Segment | Matches | Blended Elo Log Loss | Logistic Log Loss | LightGBM Log Loss | LightGBM Δ Log Loss | LightGBM Brier | LightGBM Accuracy |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Hard** | 5,240 | 0.6296 | 0.6049 | **0.6036** | `-0.0260` | 0.2092 | 0.6627 |
-| **Clay** | 2,628 | 0.6428 | **0.6128** | 0.6138 | `-0.0290` | 0.2132 | 0.6537 |
-| **Grass** | 916 | 0.6245 | 0.6059 | **0.6045** | `-0.0200` | 0.2099 | 0.6616 |
-| **Best-of-3** | 7,244 | 0.6472 | 0.6204 | **0.6198** | `-0.0274` | 0.2162 | 0.6457 |
-| **Best-of-5** | 1,540 | 0.5663 | 0.5460 | **0.5450** | `-0.0214` | 0.1834 | 0.7266 |
+| **Hard** | 5,255 | 0.6297 | 0.6053 | **0.6033** | `-0.0263` | 0.2091 | 0.6629 |
+| **Clay** | 2,628 | 0.6429 | **0.6118** | 0.6119 | `-0.0310` | 0.2124 | 0.6533 |
+| **Grass** | 916 | 0.6246 | 0.6059 | **0.6050** | `-0.0196` | 0.2101 | 0.6616 |
+| **Best-of-3** | 7,240 | 0.6471 | 0.6200 | **0.6193** | `-0.0278` | 0.2159 | 0.6461 |
+| **Best-of-5** | 1,559 | 0.5682 | 0.5480 | **0.5447** | `-0.0235` | 0.1837 | 0.7242 |
 
 ---
 
