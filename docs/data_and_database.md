@@ -44,7 +44,7 @@ tournaments (tour, tourney_id) ◄───────────┘
 ```
 
 - **Multi-tour & defensive:** Every natural key includes lowercase `tour` (`'atp'`, future `'wta'`). Categorical columns (`surface`, `tourney_level`, `round`, `hand`, `entry`, `completion_status`) use `TEXT` instead of rigid SQL `ENUM`s, and non-essential columns remain nullable with universal `CHECK` constraints so pre-2000 ATP or WTA loads without schema migrations.
-- **Current loaded row counts (curated `ATP 2000–2026` from `data/curated/atp/`):** `players`: **66,887** (`66,912 - 29` collapsed Sackmann duplicates `+ 4` synthetic 2026 debutants) · `tournaments`: **3,822** (`indoor` populated on regular tour + verified Davis Cup ties; clean `250`/`500`/`O`/`F` levels) · `matches`: **80,788** (`77,911` completed, `2,415` retired, `431` walkover, `21` default, `10` abandoned; **`0`** `has_stat_anomaly`) · `match_elo`: **80,788** (`80,326` rated, `462` skipped).
+- **Current loaded row counts (curated `ATP 2000–2026` from `data/curated/atp/` through `2026-12-13` Next Gen ATP Finals):** `players`: **66,887** (`66,912 - 29` collapsed Sackmann duplicates `+ 4` synthetic 2026 debutants) · `tournaments`: **3,823** (`indoor` populated on regular tour + verified Davis Cup ties; clean `250`/`500`/`O`/`F` levels) · `matches`: **80,803** (`77,926` completed, `2,415` retired, `431` walkover, `21` default, `10` abandoned; **`0`** `has_stat_anomaly`) · `match_elo`: **80,803** (`80,341` rated, `462` skipped).
 
 ### `players` — PK `(tour, player_id)`
 Canonical static/latest metadata from `<tour>_players.csv` (`atp_id`, `name_first`, `name_last`, `hand`, `birth_date`, `birth_year`, `ioc`, `country_history`, `height_cm`, `wikidata_id`). Constraints enforce lowercase non-empty `tour`, non-empty `atp_id` with partial unique index `uq_players_tour_atp_id` (`WHERE atp_id IS NOT NULL`), `birth_year BETWEEN 1800 AND 2100`, `birth_date`–`birth_year` agreement, and `height_cm BETWEEN 140 AND 230`. Indexed on `(tour, name_last)`.
@@ -86,6 +86,8 @@ python scripts/load_db.py --replace-tour             # load curated ATP 2000-202
 python scripts/apply_views.py                        # apply idempotent SQL analytics views
 ```
 
+For incremental season updates and TML safety checks, see [dataset_update_workflow.md](dataset_update_workflow.md).
+
 ---
 
 ## 4. SQL Analytics Views & Conventions (`sql/views.sql`)
@@ -94,9 +96,9 @@ All views are applied idempotently inside one transaction, include `tour`, and a
 
 | View | Grain | ATP Rows (`2000–2026`) | Purpose |
 | --- | --- | ---: | --- |
-| `v_match_details` | 1 row per `match_uid` | `80,788` | Denormalized matches + tournaments (incl. `indoor`) + winner/loser metadata, `round_order`, and `is_upset` |
-| `v_player_career_stats` | 1 row per `(tour, player_id, surface)` | `8,648` | Career (`surface = 'All'`) and per-surface W–L records, `atp_id`, `country_history`, individual titles, and weighted serve/return stats |
-| `v_head_to_head` | 1 row per `(tour, player_a_id, player_b_id, surface)` | `101,598` | Canonical unordered rivalries (`player_a_id < player_b_id`), overall (`'All'`) and per surface |
+| `v_match_details` | 1 row per `match_uid` | `80,803` | Denormalized matches + tournaments (incl. `indoor`) + winner/loser metadata, `round_order`, and `is_upset` |
+| `v_player_career_stats` | 1 row per `(tour, player_id, surface)` | `8,652` | Career (`surface = 'All'`) and per-surface W–L records, `atp_id`, `country_history`, individual titles, and weighted serve/return stats |
+| `v_head_to_head` | 1 row per `(tour, player_a_id, player_b_id, surface)` | `101,626` | Canonical unordered rivalries (`player_a_id < player_b_id`), overall (`'All'`) and per surface |
 
 ### Canonical `round_order`
 Chronological ordering across SQL views, Elo, and ML pipelines sorts deterministically by `(tourney_date, tourney_id, round_order, match_num)`:

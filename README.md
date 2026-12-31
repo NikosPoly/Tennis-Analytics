@@ -3,7 +3,7 @@
 An end-to-end data project on professional tennis matches: load the data into
 PostgreSQL, analyse it and predict match winners.
 
-**Status:** v1 complete (Milestones 1–5) + v2 complete (Milestones 6–9; Milestone 9 layoff/staleness ablation evaluated & kept lean 39-feature model): curated ATP `2000–2026` dataset (`66,887` players, `3,822` tournaments, `80,788` matches, `0` stat anomalies — reconciled `2000–2025` Jeff Sackmann + TennisMyLife & curated `2026` live TML through `2026-11-29` with `atp_id`, `country_history`, `indoor`, and `250`/`500` levels), PostgreSQL schema & idempotent bulk loader, SQL analytics views (`v_match_details`, `v_player_career_stats`, `v_head_to_head`), chronological overall & surface Elo ratings (`match_elo`), leakage-free ML match prediction (`39` features; Symmetric Logistic Regression & LightGBM + live, historical time-machine, and real match replay inference), interactive Streamlit explorer & matchup app (`app/streamlit_app.py`), automated tests (`95` tests), and exploratory/evaluation/ablation notebooks.
+**Status:** v1 complete (Milestones 1–5) + v2 complete (Milestones 6–9; Milestone 9 layoff/staleness ablation evaluated & kept lean 39-feature model): curated ATP `2000–2026` dataset (`66,887` players, `3,823` tournaments, `80,803` matches, `0` stat anomalies — reconciled `2000–2025` Jeff Sackmann + TennisMyLife & curated `2026` live TML through `2026-12-13` with `atp_id`, `country_history`, `indoor`, and `250`/`500` levels), PostgreSQL schema & idempotent bulk loader, SQL analytics views (`v_match_details`, `v_player_career_stats`, `v_head_to_head`), chronological overall & surface Elo ratings (`match_elo`), leakage-free ML match prediction (`39` features; Symmetric Logistic Regression & LightGBM + live, historical time-machine, and real match replay inference), interactive Streamlit explorer & matchup app (`app/streamlit_app.py`), automated tests (`95` tests), and exploratory/evaluation/ablation notebooks.
 
 ## Requirements
 
@@ -105,6 +105,7 @@ pytest -v
 
 - [Project Roadmap](docs/roadmap.md)
 - [Data Validation, PostgreSQL Schema & SQL Analytics](docs/data_and_database.md)
+- [Dataset Update Workflow](docs/dataset_update_workflow.md)
 - [TML vs. Sackmann Dataset Audit Report](docs/tml_vs_sackmann_audit.md)
 - [Milestone 7.5 Reconciliation Plan](docs/milestone_7_5_reconciliation_plan.md)
 - [Verified Conflict Resolution Log](docs/conflict_resolution_log.md)
